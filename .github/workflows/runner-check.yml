@@ -1,0 +1,13 @@
+name: Runner check
+
+on:
+  push:
+    branches: [ ci-build ]
+    paths: [ '.github/workflows/runner-check.yml' ]
+  workflow_dispatch:
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Linux runner OK"
