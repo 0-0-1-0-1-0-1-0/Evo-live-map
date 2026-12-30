@@ -1,0 +1,47 @@
+name: Build livemap (Windows 32-bit)
+
+on:
+  push:
+    branches: [ ci-build ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Qt 5.15.2 (32-bit MSVC)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win32_msvc2019'
+
+      - name: MSVC 32-bit environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: qmake + nmake
+        shell: cmd
+        run: |
+          qmake livemap.pro CONFIG+=release
+          nmake
+
+      - name: Package
+        shell: cmd
+        run: |
+          mkdir dist
+          copy release\livemap.exe dist\
+          windeployqt --release --no-translations dist\livemap.exe
+          copy ftd2xx.dll dist\
+          xcopy /E /I xml dist\xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livemap-op13-fix-win32
+          path: dist
