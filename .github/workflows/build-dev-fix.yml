@@ -61,3 +61,4 @@ jobs:
 # rebuild: jcsbanks connect opens the device
 # rebuild: COM port name from friendly name
 # rebuild: accept 3-byte MUT init reply
+# rebuild: echo autodetect + longer timeouts
