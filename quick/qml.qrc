@@ -1,5 +1,17 @@
 <RCC>
     <qresource prefix="/">
         <file>qml/Main.qml</file>
+        <file>qml/Badge.qml</file>
+        <file>qml/Btn.qml</file>
+        <file>qml/Card.qml</file>
+        <file>qml/Check.qml</file>
+        <file>qml/Combo.qml</file>
+        <file>qml/Field.qml</file>
+        <file>qml/Head.qml</file>
+        <file>qml/Hint.qml</file>
+        <file>qml/IconBtn.qml</file>
+        <file>qml/Logo.qml</file>
+        <file>qml/Num.qml</file>
+        <file>qml/Sect.qml</file>
     </qresource>
 </RCC>
