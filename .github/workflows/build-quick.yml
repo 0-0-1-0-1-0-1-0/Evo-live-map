@@ -78,3 +78,4 @@ jobs:
           name: evo-live-map-quick-win
           path: dist
 # rebuild: controls in their own files
+# rebuild: binding loop fix, self-test visits every tab
