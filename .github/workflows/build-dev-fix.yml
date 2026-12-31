@@ -65,3 +65,4 @@ jobs:
 # rebuild: OP1.3 single FTDI entry + hardened FTDI IO
 # rebuild: connect button label + device name
 # rebuild: log cleanup + ECU wideband
+# rebuild: new UI (tabs, Live Map split, HiDPI, dark theme, icon)
