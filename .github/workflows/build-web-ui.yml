@@ -99,3 +99,4 @@ jobs:
 # rebuild: full web UI
 # rebuild: Logger + Patcher tabs
 # rebuild: EvoScan logging core
+# rebuild: wideband + Evo X CAN core
