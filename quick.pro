@@ -9,9 +9,12 @@ SOURCES -= src/main.cpp
 SOURCES += quick/quick_main.cpp \
     core/coreserver.cpp \
     core/patchset.cpp \
-    core/evoscanlog.cpp
+    core/evoscanlog.cpp \
+    core/wideband.cpp
 HEADERS += quick/bridge.h \
     core/coreserver.h \
     core/patchset.h \
-    core/evoscanlog.h
+    core/evoscanlog.h \
+    core/wideband.h \
+    core/wbparsers.h
 RESOURCES += quick/qml.qrc
