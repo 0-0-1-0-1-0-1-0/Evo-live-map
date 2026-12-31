@@ -58,3 +58,4 @@ jobs:
           path: dist
 # rebuild: serial_comm blocking IO fix
 # rebuild: remove startup ECU->test()
+# rebuild: jcsbanks connect opens the device
