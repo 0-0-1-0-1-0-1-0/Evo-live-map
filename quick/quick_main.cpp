@@ -9,6 +9,7 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QTimer>
+#include <QStringList>
 #include <QFont>
 #include <QUrl>
 #include <QIcon>
@@ -128,7 +129,18 @@ int main(int argc, char *argv[])
     if (g_selftest)
         fprintf(stderr, "selftest: QML loaded, running\n");
     if (g_selftest)
-        QTimer::singleShot(6000, &app, [&app]() {
+    {
+        // Open every tab once so each page is laid out, then come back to the first one.
+        QObject *root = engine.rootObjects().first();
+        const QStringList tabs = { "live", "logger", "patcher", "about", "connect" };
+        for (int i = 0; i < tabs.size(); ++i)
+            QTimer::singleShot(800 * (i + 1), root, [root, tab = tabs[i]]() {
+                fprintf(stderr, "selftest: tab %s\n", qPrintable(tab));
+                root->setProperty("tab", tab);
+            });
+    }
+    if (g_selftest)
+        QTimer::singleShot(7000, &app, [&app]() {
             fprintf(stderr, "selftest: %d QML warning(s)\n", g_qmlWarnings);
             app.exit(g_qmlWarnings ? 2 : 0);
         });
