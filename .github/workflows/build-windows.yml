@@ -3,6 +3,7 @@ name: Build livemap (Windows 32-bit)
 on:
   push:
     branches: [ ci-build ]
+    paths: [ '.github/workflows/build-windows.yml' ]
   workflow_dispatch:
 
 jobs:
@@ -25,6 +26,11 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x86
+
+      - name: Drop invalid x86 compiler flags from CI copy of livemap.pro
+        shell: pwsh
+        run: |
+          (Get-Content livemap.pro) | Where-Object { $_ -notmatch '/Arch: SSE2' -and $_ -notmatch '/arch:AVX' } | Set-Content livemap.pro
 
       - name: qmake + nmake
         shell: cmd
