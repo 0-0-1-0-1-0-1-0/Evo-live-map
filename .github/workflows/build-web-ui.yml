@@ -1,0 +1,98 @@
+name: Build web UI (Tauri + livemap-core)
+
+on:
+  push:
+    branches: [ ci-build ]
+    paths: [ '.github/workflows/build-web-ui.yml' ]
+  workflow_dispatch:
+
+jobs:
+  core:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 0-0-1-0-1-0-1-0/Evo-live-map
+          ref: web-ui
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Install Qt 5.15.2 (32-bit MSVC)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win32_msvc2019'
+
+      - name: MSVC 32-bit environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Drop invalid x86 compiler flags
+        shell: pwsh
+        run: |
+          (Get-Content livemap.pro) | Where-Object { $_ -notmatch '/Arch: SSE2' -and $_ -notmatch '/arch:AVX' } | Set-Content livemap.pro
+
+      - name: Build livemap-core
+        shell: cmd
+        run: |
+          mkdir build-core
+          cd build-core
+          qmake ..\core.pro CONFIG+=release
+          nmake
+
+      - name: Package core
+        shell: cmd
+        run: |
+          mkdir core-dist
+          copy build-core\release\livemap-core.exe core-dist\
+          windeployqt --release --no-translations --no-quick-import core-dist\livemap-core.exe
+          copy ftd2xx.dll core-dist\
+          xcopy /E /I xml core-dist\xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: livemap-core-win32
+          path: core-dist
+
+  app:
+    needs: core
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 0-0-1-0-1-0-1-0/Evo-live-map
+          ref: web-ui
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Tauri app
+        shell: pwsh
+        working-directory: app
+        run: |
+          npx --yes @tauri-apps/cli@2 icon ui/icon.svg -o src-tauri/icons
+          npx --yes @tauri-apps/cli@2 build --no-bundle
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: livemap-core-win32
+          path: dist/EvoLiveMap/core
+
+      - name: Package
+        shell: cmd
+        run: |
+          copy app\src-tauri\target\release\evo-live-map.exe dist\EvoLiveMap\
+          git rev-parse HEAD > dist\EvoLiveMap\BUILD_INFO.txt
+          git describe --always --tags >> dist\EvoLiveMap\BUILD_INFO.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evo-live-map-web-win
+          path: dist
