@@ -57,6 +57,10 @@ jobs:
         shell: pwsh
         run: |
           $env:LIVEMAP_QUICK_SELFTEST = '1'
+          # Run like a normal install: only the deployed plugins, not the build machine's Qt folder
+          Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
+          Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
+          $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Qt\\5\.15\.2' }) -join ';'
           $p = Start-Process -FilePath dist\EvoLiveMapQuick\livemap-quick.exe -WorkingDirectory dist\EvoLiveMapQuick -PassThru -Wait -RedirectStandardError selftest-err.txt -RedirectStandardOutput selftest-out.txt
           Write-Host "exit code: $($p.ExitCode)"
           Write-Host '--- stderr ---'; Get-Content selftest-err.txt
