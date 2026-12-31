@@ -57,15 +57,20 @@ jobs:
         shell: pwsh
         run: |
           $env:LIVEMAP_QUICK_SELFTEST = '1'
+          $env:QSG_INFO = '1'
           # Run like a normal install: only the deployed plugins, not the build machine's Qt folder
           Remove-Item Env:QML2_IMPORT_PATH -ErrorAction SilentlyContinue
           Remove-Item Env:QT_PLUGIN_PATH -ErrorAction SilentlyContinue
           $env:PATH = ($env:PATH -split ';' | Where-Object { $_ -notmatch '\\Qt\\5\.15\.2' }) -join ';'
-          $p = Start-Process -FilePath dist\EvoLiveMapQuick\livemap-quick.exe -WorkingDirectory dist\EvoLiveMapQuick -PassThru -Wait -RedirectStandardError selftest-err.txt -RedirectStandardOutput selftest-out.txt
-          Write-Host "exit code: $($p.ExitCode)"
-          Write-Host '--- stderr ---'; Get-Content selftest-err.txt
-          Write-Host '--- stdout ---'; Get-Content selftest-out.txt -TotalCount 200
-          if ($p.ExitCode -ne 0) { exit 1 }
+          $fail = $false
+          foreach ($mode in @('software-opengl', 'default')) {
+            if ($mode -eq 'software-opengl') { $env:QT_OPENGL = 'software' } else { Remove-Item Env:QT_OPENGL -ErrorAction SilentlyContinue }
+            $p = Start-Process -FilePath dist\EvoLiveMapQuick\livemap-quick.exe -WorkingDirectory dist\EvoLiveMapQuick -PassThru -Wait -RedirectStandardError "selftest-$mode-err.txt" -RedirectStandardOutput "selftest-$mode-out.txt"
+            Write-Host "===== $mode : exit code $($p.ExitCode) ====="
+            Get-Content "selftest-$mode-err.txt" -TotalCount 300
+            if ($p.ExitCode -ne 0) { $fail = $true }
+          }
+          if ($fail) { exit 1 }
 
       - uses: actions/upload-artifact@v4
         if: always()
