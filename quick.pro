@@ -8,8 +8,10 @@ QT += quick quickcontrols2 qml
 SOURCES -= src/main.cpp
 SOURCES += quick/quick_main.cpp \
     core/coreserver.cpp \
-    core/patchset.cpp
+    core/patchset.cpp \
+    core/evoscanlog.cpp
 HEADERS += quick/bridge.h \
     core/coreserver.h \
-    core/patchset.h
+    core/patchset.h \
+    core/evoscanlog.h
 RESOURCES += quick/qml.qrc
