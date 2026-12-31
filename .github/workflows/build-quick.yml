@@ -82,3 +82,4 @@ jobs:
 # rebuild: height change handlers
 # rebuild: fit() by page id
 # rebuild: EvoScan logging + patch help
+# rebuild: wideband + Evo X
