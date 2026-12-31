@@ -67,3 +67,4 @@ jobs:
 # rebuild: log cleanup + ECU wideband
 # rebuild: new UI (tabs, Live Map split, HiDPI, dark theme, icon)
 # rebuild: theme stylesheet + map cell painter
+# rebuild 2026-12-31T22:57:17.140Z live map safety fixes
