@@ -98,3 +98,4 @@ jobs:
           path: dist
 # rebuild: full web UI
 # rebuild: Logger + Patcher tabs
+# rebuild: EvoScan logging core
