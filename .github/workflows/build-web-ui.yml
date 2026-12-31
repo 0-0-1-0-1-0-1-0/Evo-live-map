@@ -97,3 +97,4 @@ jobs:
           name: evo-live-map-web-win
           path: dist
 # rebuild: full web UI
+# rebuild: Logger + Patcher tabs
