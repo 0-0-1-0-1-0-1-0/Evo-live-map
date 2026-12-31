@@ -1,0 +1,70 @@
+name: Build Qt Quick UI
+
+on:
+  push:
+    branches: [ ci-build ]
+    paths: [ '.github/workflows/build-quick.yml' ]
+  workflow_dispatch:
+
+jobs:
+  quick:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: 0-0-1-0-1-0-1-0/Evo-live-map
+          ref: qtquick-ui
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Install Qt 5.15.2 (32-bit MSVC)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '5.15.2'
+          host: 'windows'
+          target: 'desktop'
+          arch: 'win32_msvc2019'
+
+      - name: MSVC 32-bit environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Drop invalid x86 compiler flags
+        shell: pwsh
+        run: |
+          (Get-Content livemap.pro) | Where-Object { $_ -notmatch '/Arch: SSE2' -and $_ -notmatch '/arch:AVX' } | Set-Content livemap.pro
+
+      - name: Build livemap-quick
+        shell: cmd
+        run: |
+          mkdir build-quick
+          cd build-quick
+          qmake ..\quick.pro CONFIG+=release
+          nmake
+
+      - name: Package
+        shell: cmd
+        run: |
+          mkdir dist\EvoLiveMapQuick
+          copy build-quick\release\livemap-quick.exe dist\EvoLiveMapQuick\
+          windeployqt --release --no-translations --qmldir quick\qml dist\EvoLiveMapQuick\livemap-quick.exe
+          copy ftd2xx.dll dist\EvoLiveMapQuick\
+          xcopy /E /I xml dist\EvoLiveMapQuick\xml
+          git rev-parse HEAD > dist\EvoLiveMapQuick\BUILD_INFO.txt
+
+      - name: Self-test (load every screen, fail on QML warnings)
+        shell: pwsh
+        run: |
+          $env:LIVEMAP_QUICK_SELFTEST = '1'
+          $p = Start-Process -FilePath dist\EvoLiveMapQuick\livemap-quick.exe -WorkingDirectory dist\EvoLiveMapQuick -PassThru -Wait -RedirectStandardError selftest-err.txt -RedirectStandardOutput selftest-out.txt
+          Write-Host "exit code: $($p.ExitCode)"
+          Write-Host '--- stderr ---'; Get-Content selftest-err.txt
+          Write-Host '--- stdout ---'; Get-Content selftest-out.txt -TotalCount 200
+          if ($p.ExitCode -ne 0) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evo-live-map-quick-win
+          path: dist
