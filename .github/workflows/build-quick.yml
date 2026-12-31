@@ -77,3 +77,4 @@ jobs:
         with:
           name: evo-live-map-quick-win
           path: dist
+# rebuild: controls in their own files
