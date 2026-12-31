@@ -62,3 +62,4 @@ jobs:
 # rebuild: COM port name from friendly name
 # rebuild: accept 3-byte MUT init reply
 # rebuild: echo autodetect + longer timeouts
+# rebuild: OP1.3 single FTDI entry + hardened FTDI IO
