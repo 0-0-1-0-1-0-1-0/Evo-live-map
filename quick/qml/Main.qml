@@ -456,8 +456,8 @@ ApplicationWindow {
             contentHeight: 0
             // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
             function fit() { contentHeight = cRow.implicitHeight + 56 }
-            Connections { target: cRow; function onImplicitHeightChanged() { Qt.callLater(fit) } }
-            Component.onCompleted: Qt.callLater(fit)
+            Connections { target: cRow; function onImplicitHeightChanged() { Qt.callLater(connectPage.fit) } }
+            Component.onCompleted: Qt.callLater(connectPage.fit)
             ScrollBar.vertical: ScrollBar {}
             RowLayout {
                 id: cRow
@@ -594,12 +594,13 @@ ApplicationWindow {
                 color: th.side
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: th.line }
                 Flickable {
+                    id: scroll1
                     anchors.fill: parent; anchors.margins: 16
                     clip: true; contentHeight: 0
                     // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
                     function fit() { contentHeight = sideCol.implicitHeight }
-                    Connections { target: sideCol; function onImplicitHeightChanged() { Qt.callLater(fit) } }
-                    Component.onCompleted: Qt.callLater(fit)
+                    Connections { target: sideCol; function onImplicitHeightChanged() { Qt.callLater(scroll1.fit) } }
+                    Component.onCompleted: Qt.callLater(scroll1.fit)
                     ColumnLayout {
                         id: sideCol
                         width: parent.width
@@ -703,12 +704,13 @@ ApplicationWindow {
                 color: th.side
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: th.line }
                 Flickable {
+                    id: scroll2
                     anchors.fill: parent; anchors.margins: 16
                     clip: true; contentHeight: 0
                     // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
                     function fit() { contentHeight = lgCol.implicitHeight }
-                    Connections { target: lgCol; function onImplicitHeightChanged() { Qt.callLater(fit) } }
-                    Component.onCompleted: Qt.callLater(fit)
+                    Connections { target: lgCol; function onImplicitHeightChanged() { Qt.callLater(scroll2.fit) } }
+                    Component.onCompleted: Qt.callLater(scroll2.fit)
                     ColumnLayout {
                         id: lgCol
                         width: parent.width; spacing: 16
@@ -769,8 +771,8 @@ ApplicationWindow {
                     clip: true; contentHeight: 0
                     // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
                     function fit() { contentHeight = chartGrid.implicitHeight }
-                    Connections { target: chartGrid; function onImplicitHeightChanged() { Qt.callLater(fit) } }
-                    Component.onCompleted: Qt.callLater(fit)
+                    Connections { target: chartGrid; function onImplicitHeightChanged() { Qt.callLater(chartFlick.fit) } }
+                    Component.onCompleted: Qt.callLater(chartFlick.fit)
                     ScrollBar.vertical: ScrollBar {}
                     GridLayout {
                         id: chartGrid
@@ -814,8 +816,8 @@ ApplicationWindow {
             contentHeight: 0
             // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
             function fit() { contentHeight = pRow.implicitHeight + 56 }
-            Connections { target: pRow; function onImplicitHeightChanged() { Qt.callLater(fit) } }
-            Component.onCompleted: Qt.callLater(fit)
+            Connections { target: pRow; function onImplicitHeightChanged() { Qt.callLater(patcherPage.fit) } }
+            Component.onCompleted: Qt.callLater(patcherPage.fit)
             ScrollBar.vertical: ScrollBar {}
             RowLayout {
                 id: pRow
