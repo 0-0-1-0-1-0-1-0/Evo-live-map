@@ -89,25 +89,32 @@ int main(int argc, char *argv[])
 
     // LIVEMAP_QUICK_SELFTEST=1: load the UI, print every QML warning, quit after 6 s (exit code 2 on warnings).
     g_selftest = qEnvironmentVariableIsSet("LIVEMAP_QUICK_SELFTEST");
+    if (g_selftest)
+        setvbuf(stderr, nullptr, _IONBF, 0);
 
     Bridge bridge;
     CoreServer::setSink([&bridge](const QByteArray &line) {
         const QString s = QString::fromUtf8(line).trimmed();
+        if (g_selftest)
+            fprintf(stderr, "core> %s\n", qPrintable(s.left(160)));
         QMetaObject::invokeMethod(&bridge, [&bridge, s]() { emit bridge.message(s); }, Qt::QueuedConnection);
     });
     qInstallMessageHandler(messageHandler);
 
+    if (g_selftest) fprintf(stderr, "selftest: starting the engine\n");
     ecu *ECU = new ecu();
     commDevicesController ctrl(ECU);
     CoreServer server(ECU, &ctrl);
     QObject::connect(&bridge, &Bridge::toCore, &server, &CoreServer::handleLine, Qt::QueuedConnection);
 
+    if (g_selftest) fprintf(stderr, "selftest: engine ready, loading QML\n");
     QQmlApplicationEngine engine;
     QObject::connect(&engine, &QQmlApplicationEngine::warnings, [](const QList<QQmlError> &ws) {
         for (const QQmlError &w : ws)
         {
             g_qmlWarnings++;
             fprintf(stderr, "QML: %s\n", qPrintable(w.toString()));
+            fflush(stderr);
         }
     });
     engine.rootContext()->setContextProperty("core", &bridge);
@@ -118,6 +125,8 @@ int main(int argc, char *argv[])
         fprintf(stderr, "QML: Main.qml did not load\n");
         return 1;
     }
+    if (g_selftest)
+        fprintf(stderr, "selftest: QML loaded, running\n");
     if (g_selftest)
         QTimer::singleShot(6000, &app, [&app]() {
             fprintf(stderr, "selftest: %d QML warning(s)\n", g_qmlWarnings);
