@@ -41,6 +41,9 @@ ApplicationWindow {
         property real wbA0: 10
         property real wbA5: 20
         property string chartSel: "[]"
+        property string logFiles: "null"
+        property string logSel: "null"
+        property string charts: "[]"
     }
 
     property string tab: "connect"
@@ -72,6 +75,18 @@ ApplicationWindow {
     property string patchSel: ""
     property string forceArm: ""
     property bool overwriteArm: false
+    // EvoScan channels (Logger)
+    property var lc: ({ found: [], files: [], items: [], skipped: [], mutTable: "", direct: false })
+    property bool lcSeen: false
+    property bool lcSelSent: false
+    property string lcFilter: ""
+    property int lmon: -1
+    property var lv: ({})
+    property real lhz: 0
+    property int lvTick: 0
+    property var ehist: []
+    property var charts: []
+    onTabChanged: syncMonitor()
 
     readonly property var wbPresets: [
         { id: "aem1", label: "AEM 30-2300 gen 1 (0–5 V = 10–20 AFR)", a0: 10, a5: 20 },
@@ -246,6 +261,125 @@ ApplicationWindow {
         }
         return rows
     }
+    // EvoScan channels
+    function fmtVal(v) { return (v === undefined || v === null || !isFinite(v)) ? "--" : fmtLive(v) }
+    function savedJson(s) { try { return JSON.parse(s) } catch (e) { return null } }
+    function syncMonitor() {
+        var on = tab === "logger"
+        if (coreAlive && lmon !== (on ? 1 : 0)) { lmon = on ? 1 : 0; send({ cmd: "logMonitor", on: on }) }
+    }
+    function pushEvoHistory(v) {
+        var now = Date.now() / 1000
+        ehist.push({ t: now, v: v })
+        while (ehist.length && now - ehist[0].t > 120) ehist.shift()
+    }
+    function evoDefaultFile() {
+        var f = lc.found || []
+        for (var i = 0; i < f.length; i++) if (/MUTII EFI\.xml$/i.test(f[i])) return f[i]
+        for (var j = 0; j < f.length; j++) if (/MUTII/i.test(f[j])) return f[j]
+        return ""
+    }
+    function onLogChannels(msg) {
+        var first = !lcSeen
+        lcSeen = true
+        lc = msg
+        if (first && !msg.files.length) {
+            var saved = savedJson(settings.logFiles)
+            var files = saved && saved.length ? saved : [evoDefaultFile()].filter(function (f) { return !!f })
+            if (files.length) { send({ cmd: "logLoad", files: files }); return }
+        }
+        if (msg.items.length && !lcSelSent) {
+            lcSelSent = true
+            if (!msg.items.some(function (i) { return i.on })) {
+                var refs = savedJson(settings.logSel) || msg.items.filter(function (i) { return i.def }).map(function (i) { return i.ref })
+                if (refs.length) send({ cmd: "logSelect", refs: refs })
+            }
+        }
+    }
+    function setLogFiles(files) {
+        var seen = {}
+        files = files.filter(function (f) { if (!f || seen[f]) return false; seen[f] = true; return true })
+        settings.logFiles = JSON.stringify(files)
+        send({ cmd: "logLoad", files: files })
+    }
+    function setLogSel(refs) {
+        settings.logSel = JSON.stringify(refs)
+        var c = JSON.parse(JSON.stringify(lc))
+        c.items.forEach(function (i) { i.on = refs.indexOf(i.ref) >= 0 })
+        lc = c
+        send({ cmd: "logSelect", refs: refs })
+    }
+    function toggleEvo(ref, on) {
+        setLogSel(lc.items.filter(function (i) { return i.ref === ref ? on : i.on }).map(function (i) { return i.ref }))
+    }
+    function evoOnCount() { return lc.items.filter(function (i) { return i.on }).length }
+    function lcFiltered() {
+        var f = lcFilter.trim().toLowerCase()
+        return lc.items.filter(function (i) { return !f || (i.name + " " + i.ref + " " + i.id).toLowerCase().indexOf(f) >= 0 })
+    }
+    function evoFileModel() {
+        var l = (lc.found || []).slice()
+        if (lc.files.length && l.indexOf(lc.files[0]) < 0) l.unshift(lc.files[0])
+        return l.map(function (p) { return { label: baseName(p), path: p } })
+    }
+    function logHow() {
+        var n = evoOnCount(), ready = !!lc.mutTable
+        if (!connected && !logger.recording) return "Connect to the ECU first."
+        if (ready && n) return "Logs the " + n + " ticked EvoScan channel" + (n > 1 ? "s" : "") + " straight from ECU memory over DMA, to a CSV in EvoScan's format."
+        if (lc.items.length) return ready ? "Tick EvoScan channels below. With none ticked, the live RAM values are logged." : "The MUT table is not available for this ROM, so the live RAM values are logged."
+        return "Logs the live RAM values. Load an EvoScan file below to log any MUT channel."
+    }
+    function rateText() {
+        var L = logger, hz = L.recording && L.mode === "evoscan" ? (L.hz || lhz) : lhz
+        return hz ? hz.toFixed(1) + " samples/s" : (L.recording && L.mode === "ram" ? "live RAM rate" : "--")
+    }
+    function mutTableText() {
+        if (lc.mutTable) return "MUT table at 0x" + lc.mutTable + (lc.direct ? " · direct reads" : "") + " · " + evoOnCount() + " of " + lc.items.length + " ticked"
+        return connected ? "MUT table not found for this ROM: EvoScan channels cannot be read." : "The ROM's MUT table is checked when you connect."
+    }
+    // Chart keys: "es:<LogReference>" for EvoScan channels, "ram:<n>" for the live RAM values
+    function chartInfo(k) {
+        if (k.indexOf("es:") === 0) {
+            var ref = k.slice(3)
+            for (var i = 0; i < lc.items.length; i++) if (lc.items[i].ref === ref) return { name: lc.items[i].name, unit: lc.items[i].unit, es: true, ref: ref }
+            return null
+        }
+        var n = Number(k.slice(4))
+        return mut[n] !== undefined ? { name: mut[n], unit: "", es: false, n: n } : null
+    }
+    function chartKeys() { return charts.filter(function (k) { return chartInfo(k) !== null }) }
+    function chartValue(k) { var i = chartInfo(k); return !i ? "--" : i.es ? fmtVal(lv[i.ref]) : lastValue(i.n) }
+    function toggleChart(k) {
+        var a = charts.indexOf(k) >= 0 ? charts.filter(function (x) { return x !== k }) : charts.concat([k])
+        charts = a
+        settings.charts = JSON.stringify(a)
+    }
+    function drawChartKey(g, w, h, k) {
+        var info = chartInfo(k)
+        var now = Date.now() / 1000, span = 60
+        g.clearRect(0, 0, w, h)
+        g.strokeStyle = th.line; g.lineWidth = 1
+        for (var i = 1; i < 4; i++) { var y = Math.round(h * i / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke() }
+        if (!info) return
+        var src = info.es ? ehist : hist
+        var get = info.es ? function (v) { return v[info.ref] } : function (v) { return v[info.n] }
+        var pts = src.filter(function (p) { var x = get(p.v); return now - p.t <= span && x !== undefined && x !== null && isFinite(x) })
+        if (!pts.length) return
+        var lo = Infinity, hi = -Infinity
+        for (var q = 0; q < pts.length; q++) { var x = get(pts[q].v); if (x < lo) lo = x; if (x > hi) hi = x }
+        var rlo = lo, rhi = hi
+        if (hi - lo < 1e-6) { hi += 1; lo -= 1 }
+        var pad = (hi - lo) * 0.1; lo -= pad; hi += pad
+        g.strokeStyle = th.amber; g.lineWidth = 1.5; g.beginPath()
+        for (var r = 0; r < pts.length; r++) {
+            var px = w - (now - pts[r].t) / span * w, py = h - (get(pts[r].v) - lo) / (hi - lo) * h
+            if (r) g.lineTo(px, py); else g.moveTo(px, py)
+        }
+        g.stroke()
+        g.fillStyle = th.dim; g.font = "11px Consolas"
+        g.fillText("max " + fmtLive(rhi), 6, 14); g.fillText("min " + fmtLive(rlo), 6, h - 6)
+    }
+
     function selectedPatch() { for (var i = 0; i < patcher.patches.length; i++) if (patcher.patches[i].name === patchSel) return patcher.patches[i]; return null }
 
     // ------------------------------------------------------------------ messages from the core
@@ -267,6 +401,9 @@ ApplicationWindow {
             coreAlive = true; version = msg.version || version; models = msg.models || []
             if (models.length && !models.some(function (m) { return m.id === settings.modelId })) settings.modelId = models[0].id
             send({ cmd: "setModel", id: settings.modelId })
+            send({ cmd: "logFiles" })
+            lmon = -1
+            syncMonitor()
             break
         case "devices": {
             var items = msg.items || []
@@ -337,6 +474,15 @@ ApplicationWindow {
         case "log":
             addLog(msg.level, msg.text)
             break
+        case "logChannels":
+            onLogChannels(msg)
+            break
+        case "logValues":
+            lv = msg.v || ({})
+            lhz = msg.hz || 0
+            pushEvoHistory(lv)
+            lvTick++
+            break
         }
     }
 
@@ -344,6 +490,7 @@ ApplicationWindow {
         tab = settings.tab
         try { openMaps = JSON.parse(settings.openMaps) } catch (e) { openMaps = [] }
         try { chartSel = JSON.parse(settings.chartSel) } catch (e2) { chartSel = [] }
+        try { charts = JSON.parse(settings.charts) } catch (e3) { charts = [] }
         addLog("info", "Starting the livemap engine…")
         core.start()
     }
@@ -700,20 +847,21 @@ ApplicationWindow {
         RowLayout {
             spacing: 0
             Rectangle {
-                Layout.preferredWidth: 300; Layout.fillHeight: true
+                Layout.preferredWidth: 380; Layout.fillHeight: true
                 color: th.side
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: th.line }
                 Flickable {
                     id: scroll2
                     anchors.fill: parent; anchors.margins: 16
                     clip: true; contentHeight: 0
+                    ScrollBar.vertical: ScrollBar {}
                     // Follows the content height through a change handler (not a binding), so wrapping text in a layout cannot cause a binding loop
                     function fit() { contentHeight = lgCol.implicitHeight }
                     Connections { target: lgCol; function onImplicitHeightChanged() { Qt.callLater(scroll2.fit) } }
                     Component.onCompleted: Qt.callLater(scroll2.fit)
                     ColumnLayout {
                         id: lgCol
-                        width: parent.width; spacing: 16
+                        width: parent.width - 10; spacing: 16
                         Card {
                             Layout.fillWidth: true
                             RowLayout { Layout.fillWidth: true; Head { text: "Recording" } Item { Layout.fillWidth: true } Text { visible: app.logger.recording; text: "● REC"; color: "#FC8181"; font.bold: true; font.pixelSize: 12 } }
@@ -724,9 +872,10 @@ ApplicationWindow {
                                 enabled: app.connected || app.logger.recording
                                 onClicked: app.send({ cmd: app.logger.recording ? "loggerStop" : "loggerStart" })
                             }
-                            Hint { Layout.fillWidth: true; text: app.connected ? "Saves every live value from the ECU, at the full update rate, to a CSV file you can open in Excel or a log viewer." : "Connect to the ECU first." }
+                            Hint { Layout.fillWidth: true; text: app.logHow() }
                             RowLayout { Layout.fillWidth: true; Text { text: "Time"; color: th.dim } Item { Layout.fillWidth: true } Text { text: app.fmtDur(app.logger.seconds); color: th.text; font.family: th.mono; font.bold: true } }
                             RowLayout { Layout.fillWidth: true; Text { text: "Rows"; color: th.dim } Item { Layout.fillWidth: true } Text { text: String(app.logger.rows); color: th.text; font.family: th.mono; font.bold: true } }
+                            RowLayout { Layout.fillWidth: true; Text { text: "Rate"; color: th.dim } Item { Layout.fillWidth: true } Text { text: (app.lvTick, app.logger, app.rateText()); color: th.text; font.family: th.mono; font.bold: true } }
                             Text { text: "File"; color: th.dim }
                             Text { Layout.fillWidth: true; text: app.logger.path || "Documents\\Evo Live Map\\Logs"; color: th.soft; font.family: th.mono; font.pixelSize: 11; wrapMode: Text.WrapAnywhere }
                             Btn {
@@ -734,24 +883,113 @@ ApplicationWindow {
                                 onClicked: { var p = String(app.logger.path).replace(/\\/g, "/"); Qt.openUrlExternally("file:///" + p.slice(0, p.lastIndexOf("/"))) }
                             }
                         }
+                        Card {
+                            Layout.fillWidth: true
+                            Head { text: "EvoScan channels" }
+                            Text { text: "EvoScan file"; color: th.dim }
+                            Combo {
+                                Layout.fillWidth: true
+                                enabled: !app.logger.recording && app.evoFileModel().length > 0
+                                model: app.evoFileModel().length ? app.evoFileModel() : [{ label: "No EvoScan DataSettings folder found", path: "" }]
+                                textRole: "label"
+                                currentIndex: app.lc.files.length ? app.evoFileModel().map(function (m) { return m.path }).indexOf(app.lc.files[0]) : -1
+                                displayText: currentIndex < 0 ? (app.evoFileModel().length ? "Choose a file…" : "No EvoScan DataSettings folder found") : currentText
+                                onActivated: { var m = app.evoFileModel(); if (m.length) app.setLogFiles([m[index].path].concat(app.lc.files.slice(1))) }
+                            }
+                            RowLayout {
+                                spacing: 8
+                                Btn { text: "Browse…"; enabled: !app.logger.recording; onClicked: { evoDialog.adding = false; evoDialog.open() } }
+                                Btn { text: "Add file…"; enabled: !app.logger.recording; ToolTip.visible: hovered; ToolTip.text: "Add items from another file, for example your FreeFuel MUT items"; onClicked: { evoDialog.adding = true; evoDialog.open() } }
+                            }
+                            Flow {
+                                Layout.fillWidth: true; spacing: 6
+                                visible: app.lc.files.length > 0
+                                Repeater {
+                                    model: app.lc.files
+                                    Rectangle {
+                                        implicitWidth: chipRow.implicitWidth + 16; implicitHeight: 26; radius: 13
+                                        color: th.panel2; border.color: th.line2
+                                        Row {
+                                            id: chipRow
+                                            anchors.centerIn: parent; spacing: 4
+                                            Text { text: app.baseName(modelData); color: th.text; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                                            IconBtn {
+                                                glyph: "✕"; implicitWidth: 20; implicitHeight: 20; enabled: !app.logger.recording
+                                                onClicked: { var i = index; app.setLogFiles(app.lc.files.filter(function (f, j) { return j !== i })) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Hint { Layout.fillWidth: true; text: app.mutTableText() }
+                            Hint {
+                                visible: app.lc.skipped.length > 0; Layout.fillWidth: true
+                                text: "Not read from ECU memory: " + app.lc.skipped.slice(0, 6).join(", ") + (app.lc.skipped.length > 6 ? " and " + (app.lc.skipped.length - 6) + " more" : "") + "."
+                            }
+                            RowLayout {
+                                Layout.fillWidth: true; spacing: 6
+                                Field { Layout.fillWidth: true; placeholderText: "Filter channels"; text: app.lcFilter; onTextChanged: app.lcFilter = text }
+                                Btn { text: "Defaults"; enabled: !app.logger.recording; implicitHeight: 30; font.pixelSize: 12; onClicked: app.setLogSel(app.lc.items.filter(function (i) { return i.def }).map(function (i) { return i.ref })) }
+                                Btn { text: "None"; enabled: !app.logger.recording; implicitHeight: 30; font.pixelSize: 12; onClicked: app.setLogSel([]) }
+                            }
+                            Hint {
+                                visible: !app.lcFiltered().length; Layout.fillWidth: true
+                                text: !app.lc.items.length ? (app.lc.files.length ? "No MUT channels in these files." : "Choose an EvoScan file above.") : "No channel matches the filter."
+                            }
+                            Repeater {
+                                model: app.lcFiltered()
+                                Rectangle {
+                                    id: evRow
+                                    property var it: modelData
+                                    property string key: "es:" + it.ref
+                                    property bool charted: app.charts.indexOf(key) >= 0
+                                    Layout.fillWidth: true; height: 32; radius: 6; color: th.panel2
+                                    ToolTip.visible: evHover.containsMouse; ToolTip.delay: 600
+                                    ToolTip.text: it.name + " · MUT " + it.id + (it.addr ? " → " + it.addr : "") + (it.eval ? " · " + it.eval : "")
+                                    MouseArea { id: evHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
+                                    RowLayout {
+                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 4; spacing: 6
+                                        Check {
+                                            Layout.fillWidth: true; text: evRow.it.name
+                                            enabled: !app.logger.recording
+                                            checked: evRow.it.on
+                                            onToggled: app.toggleEvo(evRow.it.ref, checked)
+                                        }
+                                        Text { text: evRow.it.id; color: th.faint; font.family: th.mono; font.pixelSize: 11 }
+                                        Text { text: (app.lvTick, app.fmtVal(app.lv[evRow.it.ref])); color: th.teal; font.family: th.mono; font.pixelSize: 12; Layout.preferredWidth: 52; horizontalAlignment: Text.AlignRight }
+                                        Text { text: evRow.it.unit; color: th.faint; font.pixelSize: 11; Layout.preferredWidth: 34; elide: Text.ElideRight }
+                                        Rectangle {
+                                            width: 26; height: 26; radius: 6
+                                            color: evRow.charted ? th.amberBg : th.panel; border.color: evRow.charted ? "#B7791F" : th.line
+                                            Text { anchors.centerIn: parent; text: "∿"; color: evRow.charted ? th.amber : th.soft; font.pixelSize: 15 }
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: app.toggleChart(evRow.key) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         ColumnLayout {
                             Layout.fillWidth: true; spacing: 2
-                            Sect { text: "Channels to chart"; bottomPadding: 6 }
-                            Hint { visible: !app.mutList().length; Layout.fillWidth: true; text: "The channel list comes from the definition file once connected." }
+                            Sect { text: "Live RAM values"; bottomPadding: 6 }
+                            Hint { visible: !app.mutList().length; Layout.fillWidth: true; text: "These come from the definition file once connected." }
                             Repeater {
                                 model: app.mutList()
                                 Rectangle {
                                     id: chItem
                                     property int n: modelData.n
-                                    Layout.fillWidth: true; height: 34; radius: 6; color: th.panel2
+                                    property string key: "ram:" + n
+                                    property bool charted: app.charts.indexOf(key) >= 0
+                                    Layout.fillWidth: true; height: 32; radius: 6; color: th.panel2
                                     RowLayout {
-                                        anchors.fill: parent; anchors.leftMargin: 8; anchors.rightMargin: 8; spacing: 6
-                                        Check {
-                                            Layout.fillWidth: true; text: modelData.name
-                                            checked: app.chartSel.indexOf(chItem.n) >= 0
-                                            onToggled: { app.setChart(chItem.n, checked); checked = Qt.binding(function () { return app.chartSel.indexOf(chItem.n) >= 0 }) }
+                                        anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4; spacing: 6
+                                        Text { Layout.fillWidth: true; text: modelData.name; color: th.text; elide: Text.ElideRight }
+                                        Text { text: (app.liveTick, app.lastValue(chItem.n)); color: th.teal; font.family: th.mono; font.pixelSize: 12 }
+                                        Rectangle {
+                                            width: 26; height: 26; radius: 6
+                                            color: chItem.charted ? th.amberBg : th.panel; border.color: chItem.charted ? "#B7791F" : th.line
+                                            Text { anchors.centerIn: parent; text: "∿"; color: chItem.charted ? th.amber : th.soft; font.pixelSize: 15 }
+                                            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: app.toggleChart(chItem.key) }
                                         }
-                                        Text { text: (app.liveTick, app.lastValue(chItem.n)); color: th.teal; font.family: th.mono; font.pixelSize: 11 }
                                     }
                                 }
                             }
@@ -762,8 +1000,8 @@ ApplicationWindow {
             Item {
                 Layout.fillWidth: true; Layout.fillHeight: true
                 Text {
-                    anchors.centerIn: parent; visible: !app.chartChannels().length; color: th.dim
-                    text: app.connected ? "Tick channels on the left to chart them." : "Connect to the ECU to see live values."
+                    anchors.centerIn: parent; visible: !app.chartKeys().length; color: th.dim
+                    text: app.connected ? "Click the chart button next to a channel to chart it here." : "Connect to the ECU to see live values."
                 }
                 Flickable {
                     id: chartFlick
@@ -780,10 +1018,11 @@ ApplicationWindow {
                         columns: Math.max(1, Math.floor(chartFlick.width / 420))
                         rowSpacing: 12; columnSpacing: 12
                         Repeater {
-                            model: app.chartChannels()
+                            model: app.chartKeys()
                             Rectangle {
                                 id: chartCard
-                                property int n: modelData
+                                property string key: modelData
+                                property var info: app.chartInfo(key)
                                 Layout.fillWidth: true
                                 implicitHeight: 196
                                 color: th.panel; radius: 10; border.color: th.line
@@ -791,15 +1030,19 @@ ApplicationWindow {
                                     anchors.fill: parent; anchors.margins: 12; spacing: 6
                                     RowLayout {
                                         Layout.fillWidth: true
-                                        Text { text: app.mut[chartCard.n] || ("MUT " + chartCard.n); color: th.text; font.bold: true }
-                                        Item { Layout.fillWidth: true }
-                                        Text { text: (app.liveTick, app.lastValue(chartCard.n)); color: th.amber; font.family: th.mono; font.pixelSize: 18 }
+                                        Text { text: chartCard.info ? chartCard.info.name : ""; color: th.text; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
+                                        Text { text: (app.liveTick, app.lvTick, app.chartValue(chartCard.key)); color: th.amber; font.family: th.mono; font.pixelSize: 18 }
+                                        Text { text: chartCard.info ? chartCard.info.unit : ""; color: th.faint; font.pixelSize: 11 }
                                     }
                                     Canvas {
                                         id: cv
                                         Layout.fillWidth: true; Layout.fillHeight: true
-                                        onPaint: app.drawChart(getContext("2d"), width, height, chartCard.n)
-                                        Connections { target: app; enabled: app.tab === "logger"; function onLiveTickChanged() { cv.requestPaint() } }
+                                        onPaint: app.drawChartKey(getContext("2d"), width, height, chartCard.key)
+                                        Connections {
+                                            target: app; enabled: app.tab === "logger"
+                                            function onLiveTickChanged() { if (chartCard.key.indexOf("ram:") === 0) cv.requestPaint() }
+                                            function onLvTickChanged() { if (chartCard.key.indexOf("es:") === 0) cv.requestPaint() }
+                                        }
                                     }
                                 }
                             }
@@ -949,6 +1192,58 @@ ApplicationWindow {
                             }
                         }
                     }
+                    Card {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        Head { text: "How patches work" }
+                        Hint {
+                            Layout.fillWidth: true; color: th.soft; textFormat: Text.StyledText
+                            text: "A patch swaps a run of bytes in the ROM <b>file</b> between two known versions: the original bytes and the patched bytes. Nothing is sent to the car: flash the saved .bin with ECUFlash afterwards."
+                        }
+                        Sect { text: "In the definition XML" }
+                        Hint {
+                            Layout.fillWidth: true; color: th.soft
+                            text: "Each patch is two parts: a bloblist scaling holding both versions, and a table saying where they go. It can be its own small XML, or part of a full ECUFlash definition (only bloblist tables appear here)."
+                        }
+                        Rectangle {
+                            Layout.fillWidth: true; implicitHeight: pcode1.implicitHeight + 20
+                            color: "#0A0D11"; radius: 8; border.color: th.line; clip: true
+                            Text {
+                                id: pcode1
+                                x: 10; y: 10; textFormat: Text.PlainText
+                                color: th.soft; font.family: th.mono; font.pixelSize: 12
+                                text: '<scaling name="MyPatch" storagetype="bloblist">\n  <data name="Original" value="2F86 6F22 7FFC"/>\n  <data name="Patched"  value="D001 402B 0009"/>\n</scaling>\n\n<table name="My patch" category="Patches"\n       address="4C000" scaling="MyPatch"/>'
+                            }
+                        }
+                        Hint {
+                            Layout.fillWidth: true; color: th.soft; textFormat: Text.StyledText
+                            text: "• <font color='#F5A524'>address</font> is the offset in the ROM file, in hex without 0x (as in ECUFlash).<br>" +
+                                  "• <font color='#F5A524'>Original</font> and <font color='#F5A524'>Patched</font> are hex bytes, the same length. Spaces are ignored.<br>" +
+                                  "• The table's <font color='#F5A524'>scaling</font> must match the scaling's <font color='#F5A524'>name</font>.<br>" +
+                                  "• <font color='#F5A524'>category</font> groups patches in the list.<br>" +
+                                  "• ECUFlash-style names work too: Stock/Patched, Off/On, Disabled/Enabled."
+                        }
+                        Sect { text: "Example: a one-byte switch" }
+                        Rectangle {
+                            Layout.fillWidth: true; implicitHeight: pcode2.implicitHeight + 20
+                            color: "#0A0D11"; radius: 8; border.color: th.line; clip: true
+                            Text {
+                                id: pcode2
+                                x: 10; y: 10; textFormat: Text.PlainText
+                                color: th.soft; font.family: th.mono; font.pixelSize: 12
+                                text: '<scaling name="OffOn" storagetype="bloblist">\n  <data name="Off" value="00"/>\n  <data name="On"  value="01"/>\n</scaling>\n<table name="Feature enable" category="Options"\n       address="3F0B0" scaling="OffOn"/>'
+                            }
+                        }
+                        Hint { Layout.fillWidth: true; text: "Example addresses and bytes only. Use the ones from the patch author." }
+                        Sect { text: "What the status means" }
+                        Hint {
+                            Layout.fillWidth: true; color: th.soft; textFormat: Text.StyledText
+                            text: "• <b>Not patched</b>: the ROM has the original bytes. Apply is safe.<br>" +
+                                  "• <b>Patched</b>: the ROM already has the patched bytes. Undo restores the originals.<br>" +
+                                  "• <b>Matches neither</b>: something else is there: a different ROM version, or another patch got there first. Check before using Apply anyway.<br>" +
+                                  "• <b>Outside this ROM</b>: the address is past the end of the file, usually the wrong XML for this ROM."
+                        }
+                    }
                 }
             }
         }
@@ -985,6 +1280,16 @@ ApplicationWindow {
         title: "Choose a ROM file"
         nameFilters: ["ROM files (*.bin *.hex)"]
         onAccepted: app.send({ cmd: "patcherLoad", rom: app.urlToPath(fileUrl) })
+    }
+    FileDialog {
+        id: evoDialog
+        property bool adding: false
+        title: "Choose an EvoScan data file"
+        nameFilters: ["EvoScan files (*.xml)"]
+        onAccepted: {
+            var p = app.urlToPath(fileUrl).replace(/\//g, "\\")
+            app.setLogFiles(adding ? app.lc.files.concat([p]) : [p].concat(app.lc.files.slice(1)))
+        }
     }
     FileDialog {
         id: saveDialog
