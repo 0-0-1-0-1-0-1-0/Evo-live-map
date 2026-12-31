@@ -101,3 +101,4 @@ jobs:
 # rebuild: EvoScan logging core
 # rebuild: wideband + Evo X CAN core
 # rebuild 2026-12-31T22:57:17.140Z live map safety fixes
+# rebuild 2026-12-31T23:30:11.215Z 2.0 release
