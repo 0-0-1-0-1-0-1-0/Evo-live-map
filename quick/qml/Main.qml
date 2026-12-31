@@ -40,6 +40,8 @@ ApplicationWindow {
         property string wbPreset: "aem1"
         property real wbA0: 10
         property real wbA5: 20
+        property string wbPort: ""
+        property string wbProto: "aem"
         property string chartSel: "[]"
         property string logFiles: "null"
         property string logSel: "null"
@@ -86,6 +88,14 @@ ApplicationWindow {
     property int lvTick: 0
     property var ehist: []
     property var charts: []
+    // Wideband read by the app (serial controller or OpenPort 2.0 jack)
+    property var wbv: ({ state: "stopped", text: "", afr: null, lambda: null, status: -1, statusText: "", fresh: false })
+    property var wbPorts: []
+    property bool wbOp20: false
+    property var whist: []
+    property int wbTick: 0
+    readonly property var wbProtos: [{ id: "aem", label: "AEM (9600 baud, text)" }, { id: "innovate", label: "Innovate MTS (LC-1, LC-2, MTX-L)" }, { id: "plx", label: "PLX iMFD (SM-AFR)" }]
+    readonly property var wbSources: [{ id: "ecu", label: "From the ECU (rear O2 input)" }, { id: "serial", label: "Wideband controller on a serial / USB port" }, { id: "op20", label: "OpenPort 2.0 wideband jack (Innovate)" }, { id: "none", label: "None" }]
     onTabChanged: syncMonitor()
 
     readonly property var wbPresets: [
@@ -146,6 +156,7 @@ ApplicationWindow {
         if (i < 0 || i >= devices.length) return
         deviceIndex = i; settings.deviceId = devices[i].id
         send({ cmd: "selectDevice", index: i })
+        send({ cmd: "wbPorts" })
     }
     function wbIndex() {
         if (settings.wbSource !== "ecu") return -1
@@ -156,7 +167,43 @@ ApplicationWindow {
         for (var i = 0; i < wbPresets.length; i++) if (wbPresets[i].id === settings.wbPreset && wbPresets[i].a0 !== undefined) return [wbPresets[i].a0, wbPresets[i].a5]
         return [settings.wbA0, settings.wbA5]
     }
+    function wbExternal() { return settings.wbSource === "serial" || settings.wbSource === "op20" }
+    function wbLabel() { return settings.wbSource === "op20" ? "OpenPort 2.0 jack" : (settings.wbPort || "serial") + " · " + ({ aem: "AEM", innovate: "Innovate", plx: "PLX" })[settings.wbProto] }
+    function wbAfrText() {
+        var w = wbv
+        if (!w.fresh) return "--"
+        if (w.status !== 0) return w.status === 1 ? "warm" : w.status === 5 ? "air" : "err"
+        return w.afr === null || w.afr === undefined ? "--" : Number(w.afr).toFixed(1)
+    }
+    function wbStatusText() {
+        var w = wbv
+        if (!wbExternal()) return ""
+        if (w.state === "running" && w.fresh && w.status === 0) return "Reading: " + Number(w.afr).toFixed(2) + " AFR · lambda " + Number(w.lambda).toFixed(3)
+        if (w.state === "running" && w.fresh && w.statusText) return "Controller: " + w.statusText
+        return w.text || (w.state === "running" ? "Waiting for data…" : "Not running.")
+    }
+    function applyWb() {
+        if (!coreAlive) return
+        if (settings.wbSource === "serial") send({ cmd: "wbStart", source: "serial", port: settings.wbPort, proto: settings.wbProto })
+        else if (settings.wbSource === "op20") send({ cmd: "wbStart", source: "op20", proto: "innovate" })
+        else send({ cmd: "wbStop" })
+    }
+    function onWideband(msg) {
+        wbv = msg
+        if (msg.fresh && msg.status === 0 && msg.afr !== null) {
+            var now = Date.now() / 1000
+            whist.push({ t: now, v: { afr: msg.afr, lambda: msg.lambda } })
+            while (whist.length && now - whist[0].t > 120) whist.shift()
+        }
+        wbTick++
+    }
+    function wbPortModel() {
+        var l = wbPorts.slice()
+        if (settings.wbPort && !l.some(function (p) { return p.port === settings.wbPort })) l.unshift({ port: settings.wbPort, label: settings.wbPort + " (not connected)" })
+        return l
+    }
     function afrText() {
+        if (wbExternal()) return wbAfrText()
         var wi = wbIndex(); if (wi < 0 || wi >= live.length) return "--"
         var r = wbRange(), volts = Math.max(0, Math.min(5, live[wi]))
         return (r[0] + (r[1] - r[0]) * volts / 5).toFixed(1)
@@ -275,6 +322,11 @@ ApplicationWindow {
     }
     function evoDefaultFile() {
         var f = lc.found || []
+        if (settings.modelId === 1) {
+            for (var k = 0; k < f.length; k++) if (/EvoX Mode23 USA.xml$/i.test(f[k])) return f[k]
+            for (var m = 0; m < f.length; m++) if (/EvoX Mode23/i.test(f[m])) return f[m]
+            return ""
+        }
         for (var i = 0; i < f.length; i++) if (/MUTII EFI\.xml$/i.test(f[i])) return f[i]
         for (var j = 0; j < f.length; j++) if (/MUTII/i.test(f[j])) return f[j]
         return ""
@@ -323,7 +375,7 @@ ApplicationWindow {
         return l.map(function (p) { return { label: baseName(p), path: p } })
     }
     function logHow() {
-        var n = evoOnCount(), ready = !!lc.mutTable
+        var n = evoOnCount(), ready = !!lc.mutTable || (!!lc.evox && connected)
         if (!connected && !logger.recording) return "Connect to the ECU first."
         if (ready && n) return "Logs the " + n + " ticked EvoScan channel" + (n > 1 ? "s" : "") + " straight from ECU memory over DMA, to a CSV in EvoScan's format."
         if (lc.items.length) return ready ? "Tick EvoScan channels below. With none ticked, the live RAM values are logged." : "The MUT table is not available for this ROM, so the live RAM values are logged."
@@ -334,11 +386,13 @@ ApplicationWindow {
         return hz ? hz.toFixed(1) + " samples/s" : (L.recording && L.mode === "ram" ? "live RAM rate" : "--")
     }
     function mutTableText() {
+        if (lc.evox) return connected ? "Evo X: Mode23 channels are read by address over CAN · " + evoOnCount() + " of " + lc.items.length + " ticked" : "Evo X: Mode23 channels are read by address once connected."
         if (lc.mutTable) return "MUT table at 0x" + lc.mutTable + (lc.direct ? " · direct reads" : "") + " · " + evoOnCount() + " of " + lc.items.length + " ticked"
         return connected ? "MUT table not found for this ROM: EvoScan channels cannot be read." : "The ROM's MUT table is checked when you connect."
     }
     // Chart keys: "es:<LogReference>" for EvoScan channels, "ram:<n>" for the live RAM values
     function chartInfo(k) {
+        if (k === "wb:afr") return wbExternal() ? { name: "Wideband AFR · " + wbLabel(), unit: "AFR", wb: true } : null
         if (k.indexOf("es:") === 0) {
             var ref = k.slice(3)
             for (var i = 0; i < lc.items.length; i++) if (lc.items[i].ref === ref) return { name: lc.items[i].name, unit: lc.items[i].unit, es: true, ref: ref }
@@ -348,7 +402,7 @@ ApplicationWindow {
         return mut[n] !== undefined ? { name: mut[n], unit: "", es: false, n: n } : null
     }
     function chartKeys() { return charts.filter(function (k) { return chartInfo(k) !== null }) }
-    function chartValue(k) { var i = chartInfo(k); return !i ? "--" : i.es ? fmtVal(lv[i.ref]) : lastValue(i.n) }
+    function chartValue(k) { var i = chartInfo(k); return !i ? "--" : i.wb ? wbAfrText() : i.es ? fmtVal(lv[i.ref]) : lastValue(i.n) }
     function toggleChart(k) {
         var a = charts.indexOf(k) >= 0 ? charts.filter(function (x) { return x !== k }) : charts.concat([k])
         charts = a
@@ -361,8 +415,8 @@ ApplicationWindow {
         g.strokeStyle = th.line; g.lineWidth = 1
         for (var i = 1; i < 4; i++) { var y = Math.round(h * i / 4) + 0.5; g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke() }
         if (!info) return
-        var src = info.es ? ehist : hist
-        var get = info.es ? function (v) { return v[info.ref] } : function (v) { return v[info.n] }
+        var src = info.wb ? whist : info.es ? ehist : hist
+        var get = info.wb ? function (v) { return v.afr } : info.es ? function (v) { return v[info.ref] } : function (v) { return v[info.n] }
         var pts = src.filter(function (p) { var x = get(p.v); return now - p.t <= span && x !== undefined && x !== null && isFinite(x) })
         if (!pts.length) return
         var lo = Infinity, hi = -Infinity
@@ -402,6 +456,8 @@ ApplicationWindow {
             if (models.length && !models.some(function (m) { return m.id === settings.modelId })) settings.modelId = models[0].id
             send({ cmd: "setModel", id: settings.modelId })
             send({ cmd: "logFiles" })
+            send({ cmd: "wbPorts" })
+            applyWb()
             lmon = -1
             syncMonitor()
             break
@@ -477,6 +533,13 @@ ApplicationWindow {
         case "logChannels":
             onLogChannels(msg)
             break
+        case "wideband":
+            onWideband(msg)
+            break
+        case "wbPorts":
+            wbPorts = msg.items || []
+            wbOp20 = !!msg.op20
+            break
         case "logValues":
             lv = msg.v || ({})
             lhz = msg.hz || 0
@@ -533,13 +596,13 @@ ApplicationWindow {
                 }
                 Item { Layout.fillWidth: true }
                 Rectangle {
-                    visible: app.wbIndex() >= 0
+                    visible: app.wbIndex() >= 0 || app.wbExternal()
                     radius: 8; color: th.panel2; border.color: th.line
                     implicitHeight: 34; implicitWidth: afrRow.implicitWidth + 24
                     Row {
                         id: afrRow; anchors.centerIn: parent; spacing: 6
-                        Text { text: "AFR · ECU wideband"; color: th.dim; font.pixelSize: 11; anchors.baseline: afrVal.baseline }
-                        Text { id: afrVal; text: (app.liveTick, app.afrText()); color: th.amber; font.family: th.mono; font.pixelSize: 18; font.bold: true }
+                        Text { text: app.wbExternal() ? "AFR · " + app.wbLabel() : "AFR · ECU wideband"; color: th.dim; font.pixelSize: 11; anchors.baseline: afrVal.baseline }
+                        Text { id: afrVal; text: (app.liveTick, app.wbTick, app.afrText()); color: th.amber; font.family: th.mono; font.pixelSize: 18; font.bold: true }
                     }
                 }
             }
@@ -660,21 +723,28 @@ ApplicationWindow {
                         GridLayout {
                             Layout.fillWidth: true; columns: 2; columnSpacing: 12; rowSpacing: 6
                             Text { text: "Source"; color: th.dim }
-                            Text { text: "Controller"; color: th.dim }
+                            Text { text: settings.wbSource === "ecu" ? "Controller" : settings.wbSource === "serial" ? "Protocol" : ""; color: th.dim }
                             Combo {
                                 Layout.fillWidth: true
-                                model: [{ id: "ecu", label: "From the ECU (rear O2 input)" }, { id: "none", label: "None" }]
-                                textRole: "label"
-                                currentIndex: settings.wbSource === "none" ? 1 : 0
-                                onActivated: settings.wbSource = index === 1 ? "none" : "ecu"
+                                model: app.wbSources; textRole: "label"
+                                currentIndex: { for (var i = 0; i < app.wbSources.length; i++) if (app.wbSources[i].id === settings.wbSource) return i; return 0 }
+                                onActivated: { settings.wbSource = app.wbSources[index].id; if (settings.wbSource === "serial") app.send({ cmd: "wbPorts" }); app.applyWb() }
                             }
                             Combo {
                                 Layout.fillWidth: true
-                                enabled: settings.wbSource === "ecu"
+                                visible: settings.wbSource === "ecu"
                                 model: app.wbPresets; textRole: "label"
                                 currentIndex: { for (var i = 0; i < app.wbPresets.length; i++) if (app.wbPresets[i].id === settings.wbPreset) return i; return 0 }
                                 onActivated: settings.wbPreset = app.wbPresets[index].id
                             }
+                            Combo {
+                                Layout.fillWidth: true
+                                visible: settings.wbSource === "serial"
+                                model: app.wbProtos; textRole: "label"
+                                currentIndex: { for (var i = 0; i < app.wbProtos.length; i++) if (app.wbProtos[i].id === settings.wbProto) return i; return 0 }
+                                onActivated: { settings.wbProto = app.wbProtos[index].id; app.applyWb() }
+                            }
+                            Item { visible: settings.wbSource === "op20" || settings.wbSource === "none"; Layout.fillWidth: true }
                             Text { visible: settings.wbSource === "ecu" && settings.wbPreset === "custom"; text: "AFR at 0 V"; color: th.dim }
                             Text { visible: settings.wbSource === "ecu" && settings.wbPreset === "custom"; text: "AFR at 5 V"; color: th.dim }
                             Field {
@@ -688,7 +758,32 @@ ApplicationWindow {
                                 onEditingFinished: settings.wbA5 = Number(text)
                             }
                         }
-                        Hint { Layout.fillWidth: true; text: "Reads the wideband wired to the ECU's rear O2 input (the O2Sensor2 live value). It starts and stops with the ECU connection." }
+                        RowLayout {
+                            visible: settings.wbSource === "serial"
+                            Layout.fillWidth: true; spacing: 8
+                            Text { text: "Port"; color: th.dim }
+                            Combo {
+                                Layout.fillWidth: true
+                                model: app.wbPortModel().length ? app.wbPortModel() : [{ port: "", label: "No serial ports found" }]
+                                textRole: "label"
+                                currentIndex: { var l = app.wbPortModel(); for (var i = 0; i < l.length; i++) if (l[i].port === settings.wbPort) return i; return -1 }
+                                displayText: currentIndex < 0 ? (app.wbPortModel().length ? "Choose the port…" : "No serial ports found") : currentText
+                                onActivated: { var l = app.wbPortModel(); if (l.length) { settings.wbPort = l[index].port; app.applyWb() } }
+                            }
+                            Btn { text: "Refresh"; onClicked: app.send({ cmd: "wbPorts" }) }
+                        }
+                        Hint {
+                            visible: app.wbExternal(); Layout.fillWidth: true
+                            text: (app.wbTick, app.wbStatusText())
+                            color: (app.wbv.state === "error" || app.wbv.state === "nodata") ? th.red : (app.wbv.state === "running" && app.wbv.fresh ? th.green : th.dim)
+                        }
+                        Hint {
+                            Layout.fillWidth: true
+                            text: settings.wbSource === "ecu" ? "Reads the wideband wired to the ECU's rear O2 input (the O2Sensor2 live value). It starts and stops with the ECU connection."
+                                : settings.wbSource === "serial" ? "Read by this app, logged as its own AFR column, like EvoScan's serial wideband. AEM: the gauge's blue serial wire (9600 baud). Innovate: the MTS serial out (19200). PLX: needs PLX's own USB cable (its 3.3 V signal is not RS-232)."
+                                : settings.wbSource === "op20" ? "Innovate MTS controllers (LC-1, LC-2, MTX-L) plugged into the OpenPort 2.0's 2.5 mm jack. Choose the OpenPort 2.0 as the adapter in step 1. " + (app.wbOp20 ? "An OpenPort 2.0 is selected." : "The selected adapter is not an OpenPort 2.0 (the OpenPort 1.3 has no jack).")
+                                : "No wideband. Logs and the AFR readout leave it out."
+                        }
                     }
                     Btn {
                         text: app.connectLabel(); kind: app.connected ? "stop" : "go"; enabled: app.canConnect()
@@ -875,6 +970,7 @@ ApplicationWindow {
                             Hint { Layout.fillWidth: true; text: app.logHow() }
                             RowLayout { Layout.fillWidth: true; Text { text: "Time"; color: th.dim } Item { Layout.fillWidth: true } Text { text: app.fmtDur(app.logger.seconds); color: th.text; font.family: th.mono; font.bold: true } }
                             RowLayout { Layout.fillWidth: true; Text { text: "Rows"; color: th.dim } Item { Layout.fillWidth: true } Text { text: String(app.logger.rows); color: th.text; font.family: th.mono; font.bold: true } }
+                            RowLayout { visible: app.wbExternal(); Layout.fillWidth: true; Text { text: "Wideband"; color: th.dim } Item { Layout.fillWidth: true } Text { text: app.wbv.state === "running" ? "logged as WideBandAF" : "not running"; color: th.text; font.family: th.mono; font.bold: true } }
                             RowLayout { Layout.fillWidth: true; Text { text: "Rate"; color: th.dim } Item { Layout.fillWidth: true } Text { text: (app.lvTick, app.logger, app.rateText()); color: th.text; font.family: th.mono; font.bold: true } }
                             Text { text: "File"; color: th.dim }
                             Text { Layout.fillWidth: true; text: app.logger.path || "Documents\\Evo Live Map\\Logs"; color: th.soft; font.family: th.mono; font.pixelSize: 11; wrapMode: Text.WrapAnywhere }
@@ -944,6 +1040,7 @@ ApplicationWindow {
                                     property string key: "es:" + it.ref
                                     property bool charted: app.charts.indexOf(key) >= 0
                                     Layout.fillWidth: true; height: 32; radius: 6; color: th.panel2
+                                    opacity: it.ok === false ? 0.55 : 1
                                     ToolTip.visible: evHover.containsMouse; ToolTip.delay: 600
                                     ToolTip.text: it.name + " · MUT " + it.id + (it.addr ? " → " + it.addr : "") + (it.eval ? " · " + it.eval : "")
                                     MouseArea { id: evHover; anchors.fill: parent; hoverEnabled: true; acceptedButtons: Qt.NoButton }
@@ -964,6 +1061,27 @@ ApplicationWindow {
                                             Text { anchors.centerIn: parent; text: "∿"; color: evRow.charted ? th.amber : th.soft; font.pixelSize: 15 }
                                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: app.toggleChart(evRow.key) }
                                         }
+                                    }
+                                }
+                            }
+                        }
+                        ColumnLayout {
+                            visible: app.wbExternal()
+                            Layout.fillWidth: true; spacing: 2
+                            Sect { text: "Wideband"; bottomPadding: 6 }
+                            Rectangle {
+                                id: wbItem
+                                property bool charted: app.charts.indexOf("wb:afr") >= 0
+                                Layout.fillWidth: true; height: 32; radius: 6; color: th.panel2
+                                RowLayout {
+                                    anchors.fill: parent; anchors.leftMargin: 10; anchors.rightMargin: 4; spacing: 6
+                                    Text { Layout.fillWidth: true; text: "AFR · " + app.wbLabel(); color: th.text; elide: Text.ElideRight }
+                                    Text { text: (app.wbTick, app.wbAfrText()); color: th.teal; font.family: th.mono; font.pixelSize: 12 }
+                                    Rectangle {
+                                        width: 26; height: 26; radius: 6
+                                        color: wbItem.charted ? th.amberBg : th.panel; border.color: wbItem.charted ? "#B7791F" : th.line
+                                        Text { anchors.centerIn: parent; text: "∿"; color: wbItem.charted ? th.amber : th.soft; font.pixelSize: 15 }
+                                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: app.toggleChart("wb:afr") }
                                     }
                                 }
                             }
@@ -1031,7 +1149,7 @@ ApplicationWindow {
                                     RowLayout {
                                         Layout.fillWidth: true
                                         Text { text: chartCard.info ? chartCard.info.name : ""; color: th.text; font.bold: true; elide: Text.ElideRight; Layout.fillWidth: true }
-                                        Text { text: (app.liveTick, app.lvTick, app.chartValue(chartCard.key)); color: th.amber; font.family: th.mono; font.pixelSize: 18 }
+                                        Text { text: (app.liveTick, app.lvTick, app.wbTick, app.chartValue(chartCard.key)); color: th.amber; font.family: th.mono; font.pixelSize: 18 }
                                         Text { text: chartCard.info ? chartCard.info.unit : ""; color: th.faint; font.pixelSize: 11 }
                                     }
                                     Canvas {
@@ -1042,6 +1160,7 @@ ApplicationWindow {
                                             target: app; enabled: app.tab === "logger"
                                             function onLiveTickChanged() { if (chartCard.key.indexOf("ram:") === 0) cv.requestPaint() }
                                             function onLvTickChanged() { if (chartCard.key.indexOf("es:") === 0) cv.requestPaint() }
+                                            function onWbTickChanged() { if (chartCard.key === "wb:afr") cv.requestPaint() }
                                         }
                                     }
                                 }
