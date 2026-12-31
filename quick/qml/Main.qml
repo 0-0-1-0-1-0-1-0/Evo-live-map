@@ -453,7 +453,11 @@ ApplicationWindow {
         Flickable {
             id: connectPage
             clip: true
-            contentHeight: cRow.implicitHeight + 56
+            contentHeight: 0
+            // set a moment later, so wrapping text inside a layout cannot cause a binding loop
+            property real wantH: cRow.implicitHeight + 56
+            onWantHChanged: Qt.callLater(function () { contentHeight = wantH })
+            Component.onCompleted: contentHeight = wantH
             ScrollBar.vertical: ScrollBar {}
             RowLayout {
                 id: cRow
@@ -591,7 +595,11 @@ ApplicationWindow {
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: th.line }
                 Flickable {
                     anchors.fill: parent; anchors.margins: 16
-                    clip: true; contentHeight: sideCol.implicitHeight
+                    clip: true; contentHeight: 0
+                    // set a moment later, so wrapping text inside a layout cannot cause a binding loop
+                    property real wantH: sideCol.implicitHeight
+                    onWantHChanged: Qt.callLater(function () { contentHeight = wantH })
+                    Component.onCompleted: contentHeight = wantH
                     ColumnLayout {
                         id: sideCol
                         width: parent.width
@@ -696,7 +704,11 @@ ApplicationWindow {
                 Rectangle { anchors.right: parent.right; width: 1; height: parent.height; color: th.line }
                 Flickable {
                     anchors.fill: parent; anchors.margins: 16
-                    clip: true; contentHeight: lgCol.implicitHeight
+                    clip: true; contentHeight: 0
+                    // set a moment later, so wrapping text inside a layout cannot cause a binding loop
+                    property real wantH: lgCol.implicitHeight
+                    onWantHChanged: Qt.callLater(function () { contentHeight = wantH })
+                    Component.onCompleted: contentHeight = wantH
                     ColumnLayout {
                         id: lgCol
                         width: parent.width; spacing: 16
@@ -754,7 +766,11 @@ ApplicationWindow {
                 Flickable {
                     id: chartFlick
                     anchors.fill: parent; anchors.margins: 12
-                    clip: true; contentHeight: chartGrid.implicitHeight
+                    clip: true; contentHeight: 0
+                    // set a moment later, so wrapping text inside a layout cannot cause a binding loop
+                    property real wantH: chartGrid.implicitHeight
+                    onWantHChanged: Qt.callLater(function () { contentHeight = wantH })
+                    Component.onCompleted: contentHeight = wantH
                     ScrollBar.vertical: ScrollBar {}
                     GridLayout {
                         id: chartGrid
@@ -795,7 +811,11 @@ ApplicationWindow {
         Flickable {
             id: patcherPage
             clip: true
-            contentHeight: pRow.implicitHeight + 56
+            contentHeight: 0
+            // set a moment later, so wrapping text inside a layout cannot cause a binding loop
+            property real wantH: pRow.implicitHeight + 56
+            onWantHChanged: Qt.callLater(function () { contentHeight = wantH })
+            Component.onCompleted: contentHeight = wantH
             ScrollBar.vertical: ScrollBar {}
             RowLayout {
                 id: pRow
