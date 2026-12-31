@@ -66,3 +66,4 @@ jobs:
 # rebuild: connect button label + device name
 # rebuild: log cleanup + ECU wideband
 # rebuild: new UI (tabs, Live Map split, HiDPI, dark theme, icon)
+# rebuild: theme stylesheet + map cell painter
