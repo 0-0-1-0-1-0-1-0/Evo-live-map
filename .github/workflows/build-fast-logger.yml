@@ -103,3 +103,4 @@ jobs:
           name: evo-live-map-fastlog-win
           path: dist
 # rebuild 2027-01-02T16:49:51.908Z slots rename
+# rebuild 2027-01-02T19:02:23.967Z checksum-only parser, ROM notes
