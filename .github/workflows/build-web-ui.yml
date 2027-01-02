@@ -73,6 +73,10 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
+      - name: Check the UI script
+        shell: pwsh
+        run: node --check app/ui/app.js
+
       - name: Build Tauri app
         shell: pwsh
         working-directory: app
@@ -103,3 +107,4 @@ jobs:
 # rebuild 2026-12-31T22:57:17.140Z live map safety fixes
 # rebuild 2026-12-31T23:30:11.215Z 2.0 release
 # rebuild 2027-01-01T03:21:30.137Z K-line speed fix
+# rebuild 2027-01-02T19:28:11.525Z safety fixes + gear-axis live cell
