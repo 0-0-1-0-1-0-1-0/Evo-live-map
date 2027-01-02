@@ -668,9 +668,13 @@ function updateLive(force) {
   if (v.length) {
     for (let i = 0; i < S.maps.length; i++) {
       const m = S.maps[i], tb = document.getElementById('mt-' + i);
-      if (!tb || m.xMut < 0 || m.xMut >= v.length) continue;
-      const c = nearest(m.x, v[m.xMut]);
-      const r = (m.rows > 1 && m.yMut >= 0 && m.yMut < v.length) ? nearest(m.y, v[m.yMut]) : 0;
+      if (!tb) continue;
+      // An axis without a live value (no RAM_mut_number, e.g. gear) gets no live cell; the other axis's header
+      // still follows the engine. Before, such an axis fell back to value 0 (load) and marked the wrong cell.
+      const hasX = m.xMut >= 0 && m.xMut < v.length, hasY = m.rows > 1 && m.yMut >= 0 && m.yMut < v.length;
+      if (!hasX && !hasY) continue;
+      const c = hasX ? nearest(m.x, v[m.xMut]) : -1;
+      const r = hasY ? nearest(m.y, v[m.yMut]) : (m.rows > 1 ? -1 : 0);
       if (force || r !== m._lr || c !== m._lc || !tb.querySelector('td.lv')) {
         tb.querySelectorAll('.lv, .lvh').forEach(e => e.classList.remove('lv', 'lvh'));
         const td = tb.querySelector('td[data-r="' + r + '"][data-c="' + c + '"]'); if (td) td.classList.add('lv');
@@ -679,7 +683,7 @@ function updateLive(force) {
         m._lr = r; m._lc = c;
       }
       const lt = document.getElementById('lv-' + i);
-      if (lt) lt.textContent = 'now ' + (m.rows > 1 && m.yMut >= 0 && m.yMut < v.length ? fmt(v[m.yMut], m.yFormat) + ' · ' : '') + fmt(v[m.xMut], m.xFormat);
+      if (lt) lt.textContent = 'now ' + [hasY ? fmt(v[m.yMut], m.yFormat) : null, hasX ? fmt(v[m.xMut], m.xFormat) : null].filter(s => s !== null).join(' · ');
     }
   }
   const strip = document.getElementById('strip');

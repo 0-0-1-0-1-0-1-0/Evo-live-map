@@ -45,11 +45,11 @@
 	</table>
 
 	<table name="Base Wastegate Duty" category="TephraMod-V7" address="4b94d" type="3D" swapxy="true" scaling="WGDuty" RAM_addr="FFFFA87D">
-		<table name="Gear" address="511c2" type="X Axis" elements="7" scaling="uint16" RAM_mut_number="0x00" />
+		<table name="Gear" address="511c2" type="X Axis" elements="7" scaling="uint16" />
 		<table name="RPM" address="722e" type="Y Axis" elements="16" scaling="RPM" RAM_mut_number="0x01"  />
 	</table>
 	<table name="Boost Desired Engine Load" category="TephraMod-V7" address="4b9cd" type="3D" swapxy="true" scaling="Load8" RAM_addr="FFFFA8FD">
-		<table name="Gear" address="511c2" type="X Axis" elements="7" scaling="uint16" RAM_mut_number="0x00" />
+		<table name="Gear" address="511c2" type="X Axis" elements="7" scaling="uint16" />
 		<table name="RPM" address="722e" type="Y Axis" elements="16" scaling="RPM" RAM_mut_number="0x01"  />
 	</table>
 </rom>
