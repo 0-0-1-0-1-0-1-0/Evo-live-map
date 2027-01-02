@@ -9,7 +9,7 @@ static std::vector<uint8_t> frame(Mode m, const std::vector<uint16_t> &vals)
     const ModeInfo &mi = info(m);
     std::vector<uint8_t> f(size_t(mi.frame), 0);
     f[0] = mi.response;
-    for (int s = 0; s < mi.slots && size_t(s) < vals.size(); s++)
+    for (int s = 0; s < mi.count && size_t(s) < vals.size(); s++)
     {
         f[size_t(1 + s * mi.bytes)] = uint8_t(vals[size_t(s)] & 0xFF);
         if (mi.bytes == 2) f[size_t(2 + s * mi.bytes)] = uint8_t(vals[size_t(s)] >> 8);
@@ -31,7 +31,7 @@ int main()
     std::vector<Item> items{ Item::mut(0x21), Item::mut(0x17), Item::ram(0xFFFFB810), Item::ram(0xFFFFB811),
                              Item::ram(0xFFFFB812), Item::ram(0xFFFFB813), Item::ram(0xFFFF6ACB, 2), Item::mut(0x1E0), Item::ram(0xFFFF4000) };
     Plan p = plan(M24x2, items);
-    assert(p.slots.size() == 5);                                  // 21, 17, B810, B812, 6ACB
+    assert(p.words.size() == 5);                                  // 21, 17, B810, B812, 6ACB
     assert(p.picks[2].size() == 1 && p.picks[2][0].high && p.picks[3][0].slot == p.picks[2][0].slot && !p.picks[3][0].high);
     assert(p.picks[7].empty() && !p.why[7].empty());              // above 0x1DC
     assert(p.picks[8].empty());                                   // not RAM
@@ -42,12 +42,12 @@ int main()
 
     // one-byte mode: low RAM uses the +0x8000 single-byte form, high RAM the word below it
     Plan q = plan(M24x1, { Item::ram(0xFFFF6ACB), Item::ram(0xFFFFB810), Item::mut(0xC5) });
-    assert(q.slots[0] == 0xEACB && q.slots[1] == 0xB80F && !q.picks[0][0].high && !q.picks[1][0].high);
+    assert(q.words[0] == 0xEACB && q.words[1] == 0xB80F && !q.picks[0][0].high && !q.picks[1][0].high);
     assert(q.picks[2].empty());
 
     // five-slot mode runs out of room
     Plan s = plan(M5x2, { Item::mut(1), Item::mut(2), Item::mut(3), Item::mut(4), Item::mut(5), Item::mut(6) });
-    assert(s.slots.size() == 5 && s.picks[5].empty() && s.why[5] == "no free slot");
+    assert(s.words.size() == 5 && s.picks[5].empty() && s.why[5] == "no free slot");
 
     // parser: skips the echo of our request and a partial frame, then finds frames split across reads
     Parser ps(M24x2);

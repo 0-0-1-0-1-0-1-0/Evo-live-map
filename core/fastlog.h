@@ -34,7 +34,7 @@ struct ModeInfo
 {
     uint8_t request;
     uint8_t response;
-    int slots;          // values per frame
+    int count;          // values per frame
     int bytes;          // bytes per value
     int frame;          // frame length
     double hz;          // frames per second (approximate: set by the ECU's timer)
@@ -78,7 +78,7 @@ struct Pick { int slot; bool high; };
 struct Plan
 {
     Mode mode = M24x2;
-    std::vector<uint16_t> slots;              // request values
+    std::vector<uint16_t> words;              // request values (one per slot)
     std::vector<std::vector<Pick>> picks;     // per item, most significant byte first; empty = not read
     std::vector<std::string> why;             // per item: why it is not read
 };
@@ -91,15 +91,15 @@ inline Plan plan(Mode mode, const std::vector<Item> &items)
     p.picks.resize(items.size());
     p.why.resize(items.size());
     auto slotFor = [&](uint16_t v) -> int {
-        for (size_t i = 0; i < p.slots.size(); i++)
-            if (p.slots[i] == v) return int(i);
-        if (int(p.slots.size()) >= mi.slots) return -1;
-        p.slots.push_back(v);
-        return int(p.slots.size()) - 1;
+        for (size_t i = 0; i < p.words.size(); i++)
+            if (p.words[i] == v) return int(i);
+        if (int(p.words.size()) >= mi.count) return -1;
+        p.words.push_back(v);
+        return int(p.words.size()) - 1;
     };
     auto slotExists = [&](uint16_t v) -> int {
-        for (size_t i = 0; i < p.slots.size(); i++)
-            if (p.slots[i] == v) return int(i);
+        for (size_t i = 0; i < p.words.size(); i++)
+            if (p.words[i] == v) return int(i);
         return -1;
     };
     // One RAM byte: returns false when it can't be read.
@@ -156,14 +156,14 @@ inline Plan plan(Mode mode, const std::vector<Item> &items)
 }
 
 // The 51-byte request. Unused slots are 0 (MUT ID 0, harmless).
-inline std::vector<uint8_t> request(Mode mode, const std::vector<uint16_t> &slots)
+inline std::vector<uint8_t> request(Mode mode, const std::vector<uint16_t> &words)
 {
     std::vector<uint8_t> r(REQUEST_SIZE, 0);
     r[0] = info(mode).request;
-    for (size_t i = 0; i < slots.size() && i < 24; i++)
+    for (size_t i = 0; i < words.size() && i < 24; i++)
     {
-        r[1 + 2 * i] = uint8_t(slots[i] & 0xFF);
-        r[2 + 2 * i] = uint8_t(slots[i] >> 8);
+        r[1 + 2 * i] = uint8_t(words[i] & 0xFF);
+        r[2 + 2 * i] = uint8_t(words[i] >> 8);
     }
     r[REQUEST_SIZE - 2] = checksum(r.data(), REQUEST_SIZE - 2);
     r[REQUEST_SIZE - 1] = TRAILER;
@@ -216,9 +216,9 @@ public:
                 if (sumOk || noChecksum)
                 {
                     Frame fr;
-                    fr.lo.resize(size_t(mi.slots));
-                    fr.hi.resize(size_t(mi.slots));
-                    for (int s = 0; s < mi.slots; s++)
+                    fr.lo.resize(size_t(mi.count));
+                    fr.hi.resize(size_t(mi.count));
+                    for (int s = 0; s < mi.count; s++)
                     {
                         fr.lo[size_t(s)] = f[1 + s * mi.bytes];
                         fr.hi[size_t(s)] = mi.bytes == 2 ? f[2 + s * mi.bytes] : 0;

@@ -1262,9 +1262,9 @@ void CoreServer::startFast(int rate, bool knock, const QString &dir)
 
     if (!fastSkipped.isEmpty())
         qWarning().noquote() << QString("Fast logger: not logged: %1.").arg(fastSkipped.join(", "));
-    qInfo().noquote() << QString("Fast logger: %1 (%2 of %3 slots).").arg(mi.name).arg(plan.slots.size()).arg(mi.slots);
+    qInfo().noquote() << QString("Fast logger: %1 (%2 of %3 slots).").arg(mi.name).arg(plan.words.size()).arg(mi.count);
 
-    const std::vector<uint8_t> req = fastlog::request(mode, plan.slots);
+    const std::vector<uint8_t> req = fastlog::request(mode, plan.words);
     const int gen = ++fastGen;
     QMetaObject::invokeMethod(ECU, [this, dev, req, gen, mode]() {
         fastParser.reset(mode);
