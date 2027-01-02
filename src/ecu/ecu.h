@@ -57,6 +57,7 @@ public slots:
     bool updateRAM(offsetMemory memory);       // false when refused or not confirmed by a read-back
 
     void RAMreset();
+    bool RAMresetConfirmed(int timeoutMs);     // reset, then true once the ECU has re-copied its maps
 
     mapDefinition *getMap(Map *declMap);
 

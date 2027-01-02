@@ -193,7 +193,8 @@ function resetRam() {
     setTimeout(() => { if (S.resetArmed) { S.resetArmed = false; renderBar(); } }, 3000);
     return;
   }
-  S.resetArmed = false; renderBar();
+  S.resetArmed = false; S.resetting = true; renderBar();
+  addLog('info', 'Resetting the live maps to the ROM values…');
   send({ cmd: 'resetRam' });
 }
 
@@ -358,12 +359,15 @@ function bindLive() {
   $$('#page [data-open]').forEach(cb => cb.onchange = () => {
     const m = S.maps[+cb.dataset.open];
     if (cb.checked) { if (!S.open.includes(m.name)) S.open.push(m.name); } else S.open = S.open.filter(n => n !== m.name);
+    if (!cb.checked && S.sel && S.sel.map === +cb.dataset.open) { S.sel = null; S.anchor = null; S.selKeys = new Set(); }
     store.set('openMaps', S.open); renderPage();
   });
   $$('#page [data-pop]').forEach(b => b.onclick = () => popOut(+b.dataset.pop));
   $$('#page [data-close]').forEach(b => b.onclick = () => {
     const m = S.maps[+b.dataset.close];
-    S.open = S.open.filter(n => n !== m.name); store.set('openMaps', S.open); renderPage();
+    S.open = S.open.filter(n => n !== m.name); store.set('openMaps', S.open);
+    if (S.sel && S.sel.map === +b.dataset.close) { S.sel = null; S.anchor = null; S.selKeys = new Set(); }
+    renderPage();
   });
   bindTables();
 }
@@ -519,6 +523,10 @@ function startEdit(seed) {
   td.classList.add('editing');
   td.innerHTML = '<span class="ghost">' + esc(td.textContent) + '</span><input type="text" size="1" inputmode="decimal" aria-label="' + (n > 1 ? 'New value for ' + n + ' cells (+x adds, *x multiplies, /x divides)' : 'New value') + '" value="' + esc(seed !== undefined ? seed : fmt(cellValue(S.sel.map, k), m.format)) + '">';
   const inp = td.querySelector('input');
+  // Opened with Enter, F2 or a double-click the box shows the cell's rounded text. Remember it, so leaving the
+  // box without changing it writes nothing (writing the rounded text back would change the cell, and every
+  // other selected cell).
+  S.editInit = seed !== undefined ? null : inp.value;
   inp.focus();
   if (seed === undefined) inp.select(); else inp.setSelectionRange(inp.value.length, inp.value.length);
   inp.addEventListener('keydown', e => {
@@ -538,6 +546,7 @@ function commitEdit() {
   const { map, row, col } = S.sel;
   refreshCell(map, row, col);
   if (raw === '') return;
+  if (S.editInit != null && raw === String(S.editInit).trim().replace(/,/g, '.')) return;   // not changed: nothing to write
   // "+x" adds, "*x" multiplies, "/x" divides; anything else is the new value.
   const op = /^[+*/]/.test(raw) ? raw[0] : '=';
   const v = parseFloat(op === '=' ? raw : raw.slice(1));
@@ -554,6 +563,8 @@ function cellValue(map, k) {
 // definition file's limit (stepping), so a step never goes past min / max.
 function applyToSelection(map, f, clamp) {
   const m = S.maps[map]; if (!m || !S.connected) return;
+  if (S.resetting) { addLog('warn', 'Not written: wait for the RAM reset to finish.'); return; }
+  if (!document.getElementById('mt-' + map)) return;   // the map was closed: never write to a map that isn't on screen
   const ranged = m.max > m.min;
   let sent = 0, held = 0, refused = 0;
   const keys = S.sel && S.sel.map === map ? [...S.selKeys] : [];
@@ -609,6 +620,7 @@ function step(dir, times) {
 }
 document.addEventListener('keydown', e => {
   if (S.editing || !S.sel || (S.tab !== 'live' && !POPOUT)) return;
+  if (!cellTd(S.sel)) return;                 // the selected map isn't on screen (closed, or in its own window)
   if (e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
   const k = e.key, sh = e.shiftKey;
   if (k === 'ArrowUp') moveSel(-1, 0, sh);
@@ -779,7 +791,11 @@ function onMaps(msg) {
   S.maps = msg.items || []; S.maps.forEach(prep); S.mut = msg.mut || {};
   S.edited = {}; clearSel();
   if (POPOUT) { renderPopout(); return; }
-  if (msg.reset) addLog('info', 'Live maps reloaded from the ECU.');
+  if (msg.reset) {
+    S.resetting = false;
+    if (msg.verified) addLog('info', 'RAM reset confirmed by the ECU. The maps shown were read back from the ECU.');
+    else addLog('error', 'RAM reset NOT confirmed: the ECU did not re-copy its maps within 2 seconds. The maps shown are what is in RAM now. Check them before driving on.');
+  }
   const names = S.maps.map(m => m.name);
   S.open = S.open.filter(n => names.includes(n));
   if (!S.open.length) S.open = names.slice(0, 4);

@@ -1,4 +1,6 @@
 #include "ecu.h"
+#include <QElapsedTimer>
+#include <QThread>
 #include "src/DMA-proto/pollhelper.h"
 
 ecu::ecu()
@@ -304,4 +306,27 @@ void ecu::test()
     }
     //==================================================================================================
     emit s_test();
+}
+
+// Reset RAM, then wait for the ECU to finish. Clearing the 0xDEAD marker makes the DMA code copy the ROM maps
+// back into RAM on the next main-loop pass, and Tephra's init writes 0xDEAD again in that same pass, so the
+// marker reading 0xDEAD again means the copy has run. False if it doesn't within timeoutMs (or can't be read).
+bool ecu::RAMresetConfirmed(int timeoutMs)
+{
+    if (!selectedDMAproto || !ecuDef.ramMut.DEAD_var)
+    {
+        RAMreset();                             // logs why it refused
+        return false;
+    }
+    RAMreset();
+    QElapsedTimer t;
+    t.start();
+    while (t.elapsed() < timeoutMs)
+    {
+        QThread::msleep(50);
+        const QByteArray m = selectedDMAproto->directDMAread(ecuDef.ramMut.DEAD_var, 2);
+        if (m.size() == 2 && uchar(m.at(0)) == 0xDE && uchar(m.at(1)) == 0xAD)
+            return true;
+    }
+    return false;
 }

@@ -228,6 +228,8 @@ void CoreServer::handleLine(const QString &line)
             qWarning().noquote() << why;
             send(QJsonObject{ { "type", "cellWritten" }, { "map", mi }, { "row", row }, { "col", col }, { "ok", false } });
         };
+        if (resetBusy)
+            return refuse("Not written: a RAM reset is running.");
         if (!std::isfinite(value))
             return refuse("Not written: the value is not a number.");
         if (sc.max > sc.min && (value < sc.min || value > sc.max))
@@ -249,20 +251,26 @@ void CoreServer::handleLine(const QString &line)
     }
     else if (cmd == "resetRam")
     {
-        if (!connected)
+        if (!connected || resetBusy)
             return;
+        resetBusy = true;                     // writes are refused until the reset is done (every window)
         // Everything that talks to the ECU runs on the ECU thread, so the live poll never overlaps a map read.
         QMetaObject::invokeMethod(ECU, [this]() {
             ECU->stopLog();
-            ECU->RAMreset();
-            QThread::msleep(300);             // give the ECU time to copy the ROM maps back into RAM
+            // Clears the 0xDEAD marker, then waits until the ECU has copied the ROM maps back into RAM
+            // (the DMA code copies, and Tephra's init writes 0xDEAD again in the same main-loop pass).
+            const bool confirmed = ECU->RAMresetConfirmed(2000);
             QVector<Map*> order;
             const QJsonArray items = readMaps(&order);
             ECU->startLog();
-            QMetaObject::invokeMethod(this, [this, order, items]() {
+            QMetaObject::invokeMethod(this, [this, order, items, confirmed]() {
                 maps = order;
-                send(QJsonObject{ { "type", "maps" }, { "items", items }, { "mut", mutNames() }, { "reset", true } });
-                qInfo().noquote() << "RAM maps reset to the ROM values.";
+                resetBusy = false;
+                send(QJsonObject{ { "type", "maps" }, { "items", items }, { "mut", mutNames() }, { "reset", true }, { "verified", confirmed } });
+                if (confirmed)
+                    qInfo().noquote() << "RAM maps reset to the ROM values (confirmed by the ECU).";
+                else
+                    qWarning().noquote() << "RAM reset not confirmed: the ECU did not re-copy its maps within 2 seconds.";
             }, Qt::QueuedConnection);
         }, Qt::QueuedConnection);
     }
