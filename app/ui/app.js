@@ -51,6 +51,8 @@ const S = {
   wbPorts: [], wbOp20: false, whist: [],
   resetArmed: false,
   logger: { recording: false, path: '', rows: 0, seconds: 0 },
+  fast: { on: false, hz: 0, frames: 0, bad: 0, columns: [], skipped: [] },
+  fastRate: store.get('fastRate', 100), fastKnock: store.get('fastKnock', false),
   chartSel: store.get('chartSel', []),
   hist: [],
   // EvoScan channels (Logger)
@@ -116,7 +118,7 @@ function statusInfo() {
   if (!S.devices.length) return ['', 'No adapter found · plug in the cable'];
   return ['', 'Not connected · adapter ready'];
 }
-function canConnect() { return S.connected || (S.coreAlive && !S.connecting && S.deviceIndex >= 0 && S.protoId !== null); }
+function canConnect() { return !S.fast.on && (S.connected || (S.coreAlive && !S.connecting && S.deviceIndex >= 0 && S.protoId !== null)); }
 function connectLabel() { return S.connected ? 'Disconnect ECU' : (S.connecting ? 'Connecting…' : 'Connect ECU'); }
 function wbIndex() {
   if (S.wb.source !== 'ecu') return -1;
@@ -739,6 +741,7 @@ function onCore(payload) {
       if (S.tab === 'patcher') renderPage();
       break;
     case 'log': if (!POPOUT) addLog(msg.level, msg.text); break;
+    case 'fast': S.fast = msg; renderBar(); if (S.tab === 'logger' && !POPOUT) renderPage(); break;
     case 'logChannels': if (!POPOUT) onLogChannels(msg); break;
     case 'logValues': if (!POPOUT) onLogValues(msg); break;
     case 'wideband': if (!POPOUT) onWideband(msg); break;
@@ -886,6 +889,29 @@ function evoListHtml() {
       '<button class="ib cb' + (S.charts.includes(k) ? ' on' : '') + '" data-chart="' + esc(k) + '" title="Chart" aria-label="Chart ' + esc(i.name) + '">' + I_CHART + '</button></div>';
   }).join('');
 }
+function fastReady() { return S.fast.on || (S.coreAlive && !S.connected && !S.connecting && S.deviceIndex >= 0 && S.modelId !== 1); }
+function fastCardHtml() {
+  const F = S.fast, lock = F.on ? ' disabled' : '';
+  const hint = S.modelId === 1 ? 'Evo 7-9 only (K-line).'
+    : S.connected ? 'Disconnect the ECU first: the fast logger uses the ECU\'s own logger instead of the live-map connection.'
+    : S.deviceIndex < 0 ? 'Choose the OpenPort on Connect & Setup first.'
+    : 'Uses the logger built into the ECU at up to 400 samples a second, no live-map connection needed. Logs the ticked EvoScan channels to the same CSV. The ROM needs header byte 0xF30 set to 03 (the dma_11 ROMs).';
+  const knock = [0, 1, 2, 3].map(k => '<div class="kv"><span>Cylinder index ' + k + '</span><b id="fsK' + k + '">' + fmtVal(S.lv['KnockCylIdx' + k]) + '</b></div>').join('');
+  return '<div class="card"><div class="card-h">Fast logging' + (F.on ? '<span class="rec">● FAST</span>' : '') + '</div>' +
+    '<label class="f">Speed<select id="selFast"' + lock + '>' +
+      opt(100, '100 a second · up to 24 channels', S.fastRate === 100) +
+      opt(200, '200 a second · up to 24 one-byte channels', S.fastRate === 200) +
+      opt(400, '400 a second · up to 5 channels', S.fastRate === 400) + '</select></label>' +
+    '<label class="chk"><input type="checkbox" id="ckFastKnock"' + (S.fastKnock ? ' checked' : '') + lock + '> Knock by cylinder (needs the cylknock ROM)</label>' +
+    '<button class="btn ' + (F.on ? 'stop' : 'go') + ' wide" id="bFast"' + (fastReady() ? '' : ' disabled') + '>' + (F.on ? 'Stop fast logging' : 'Start fast logging') + '</button>' +
+    '<div class="hint">' + esc(hint) + '</div>' +
+    (F.on || F.frames ? '<div class="kv"><span>Rate</span><b id="fsHz">' + (F.hz ? F.hz.toFixed(0) + ' samples/s' : '--') + '</b></div>' +
+      '<div class="kv"><span>Frames</span><b id="fsFr">' + (F.frames || 0) + (F.bad ? ' (' + F.bad + ' bad)' : '') + '</b></div>' : '') +
+    (F.skipped && F.skipped.length ? '<div class="hint">Not logged: ' + esc(F.skipped.slice(0, 6).join(', ')) + (F.skipped.length > 6 ? ' and ' + (F.skipped.length - 6) + ' more' : '') + '</div>' : '') +
+    (S.fastKnock ? '<div class="sect">Knock counts since start</div>' + knock +
+      '<div class="hint">Index 0-3 is the ECU\'s cylinder counter. Which physical cylinder each one is has not been confirmed yet (jcsbanks, 2009).</div>' : '') +
+  '</div>';
+}
 function loggerHtml() {
   const L = S.logger, lc = S.lc;
   const evoOn = lc.items.filter(i => i.on);
@@ -907,7 +933,7 @@ function loggerHtml() {
   const ram = mutList();
   return '<div class="side wide">' +
       '<div class="card"><div class="card-h">Recording' + (L.recording ? '<span class="rec">● REC</span>' : '') + '</div>' +
-        '<button class="btn ' + (L.recording ? 'stop' : 'go') + ' big wide" id="bRec"' + (S.connected || L.recording ? '' : ' disabled') + '>' + (L.recording ? 'Stop logging' : 'Start logging') + '</button>' +
+        '<button class="btn ' + (L.recording ? 'stop' : 'go') + ' big wide" id="bRec"' + (!S.fast.on && (S.connected || L.recording) ? '' : ' disabled') + '>' + (L.recording ? 'Stop logging' : 'Start logging') + '</button>' +
         '<div class="hint">' + esc(how) + '</div>' +
         '<div class="kv"><span>Time</span><b id="lgTime">' + fmtDur(L.seconds) + '</b></div>' +
         '<div class="kv"><span>Rows</span><b id="lgRows">' + L.rows + '</b></div>' +
@@ -916,6 +942,7 @@ function loggerHtml() {
         '<div class="kv col"><span>File</span><b class="path" id="lgPath">' + esc(L.path || 'Documents\\Evo Live Map\\Logs') + '</b></div>' +
         '<button class="btn" id="bOpenLog"' + (L.path ? '' : ' disabled') + '>Show in folder</button>' +
       '</div>' +
+      fastCardHtml() +
       '<div class="card"><div class="card-h">EvoScan channels</div>' +
         '<label class="f">EvoScan file<select id="selEvo"' + lock + '>' + (found || opt('', 'No EvoScan DataSettings folder found', true)) + (found && !lc.files.length ? opt('', 'Choose a file…', true) : '') + '</select></label>' +
         '<div class="row"><button class="btn" id="bEvoBrowse"' + lock + '>Browse…</button><button class="btn" id="bEvoAdd"' + lock + ' title="Add items from another file, for example your FreeFuel MUT items">Add file…</button></div>' +
@@ -944,6 +971,9 @@ function bindEvoList() {
   });
 }
 function bindLogger() {
+  const fb = $('#bFast'); if (fb) fb.onclick = () => send(S.fast.on ? { cmd: 'fastStop' } : { cmd: 'fastStart', rate: S.fastRate, knock: S.fastKnock });
+  const fs = $('#selFast'); if (fs) fs.onchange = () => { S.fastRate = +fs.value; store.set('fastRate', S.fastRate); };
+  const fk = $('#ckFastKnock'); if (fk) fk.onchange = () => { S.fastKnock = fk.checked; store.set('fastKnock', S.fastKnock); renderPage(); };
   const r = $('#bRec'); if (r) r.onclick = () => send({ cmd: S.logger.recording ? 'loggerStop' : 'loggerStart' });
   const o = $('#bOpenLog'); if (o) o.onclick = () => invoke('open_path', { path: S.logger.path }).catch(e => addLog('warn', 'Could not open the folder: ' + e));
   const pick = () => invoke('pick_open', { title: 'Choose an EvoScan data file', filter: 'EvoScan files', exts: ['xml'], start: dirName(S.lc.files[0] || S.lc.found[0] || '') }).catch(e => { addLog('warn', String(e)); return null; });
@@ -958,6 +988,10 @@ function bindLogger() {
   updateLoggerLive();
 }
 function updateLoggerLive() {
+  const F = S.fast;
+  const fh = $('#fsHz'); if (fh) fh.textContent = F.hz ? F.hz.toFixed(0) + ' samples/s' : '--';
+  const ff = $('#fsFr'); if (ff) ff.textContent = (F.frames || 0) + (F.bad ? ' (' + F.bad + ' bad)' : '');
+  for (let k = 0; k < 4; k++) { const e = document.getElementById('fsK' + k); if (e) e.textContent = fmtVal(S.lv['KnockCylIdx' + k]); }
   const L = S.logger;
   const tEl = $('#lgTime'); if (tEl) tEl.textContent = fmtDur(L.seconds);
   const rEl = $('#lgRows'); if (rEl) rEl.textContent = L.rows;

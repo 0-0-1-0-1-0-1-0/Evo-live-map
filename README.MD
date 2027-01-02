@@ -204,6 +204,25 @@ Folder `xdf` has TunerPro XDFs for the DMA patches, and `xml\Patches` has patch 
 
 ---
 
+## Fast logging (the ECU's own logger)
+
+Evo 7-9 ROMs carry a logger from the factory that streams values over the K-line at 62500 baud without a wake-up, found by orion4096 (nanner55) on EvolutionM in 2021. Logger tab → **Fast logging**:
+
+| Speed | Channels | Notes |
+|---|---|---|
+| 100 a second | up to 24 | MUT channels and 2-byte RAM values |
+| 200 a second | up to 24 | one byte each |
+| 400 a second | up to 5 | for short, fast captures (knock, timing) |
+
+- It logs the ticked EvoScan channels to the same EvoScan-format CSV, timed by the ECU's frame rate.
+- It replaces the live-map connection while it runs: disconnect first, and live map editing is not available until you stop it.
+- The ROM needs header byte **0xF30 set to 03** (most ROMs have 02). The `dma_11` test ROMs for 8859F715 have it.
+- **Knock by cylinder** reads four byte counters at FFFFB810-B813 that the `cylknock` ROM adds to the knock routine (jcsbanks' 2009 idea, ported to 8859x715): each knock-sum increase is added to the counter of the cylinder index it happened on. Logging only; timing is not changed. Which physical cylinder each index is has not been confirmed.
+- Works with the OpenPort 2.0 and 1.3. The 2.0 hands data over in blocks, so the live values on screen lag by up to a second; the CSV timing is not affected.
+- Stopping sends the stop request and a wake-up. If the cable's light stays red, switch the ignition off for 10 seconds.
+
+The protocol is in `core/fastlog.h` (tests: `test/fastlog_test.cpp`, plain C++).
+
 ## Wideband
 
 Choose the source on **Connect & Setup**:

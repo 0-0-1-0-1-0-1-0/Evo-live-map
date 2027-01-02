@@ -23,6 +23,11 @@ public:
     QByteArray read(uint lenght);
     void write( int lenght );
 
+    bool streamOpen(uint baud) override;
+    void streamWrite(const QByteArray &data) override;
+    QByteArray streamRead(int waitMs) override;
+    void streamClose() override;
+
 private:
     ftdi *_ftdi;
 

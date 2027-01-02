@@ -42,6 +42,11 @@ public:
     QByteArray read(uint readTimeout = 0);
     void write(int lenght);
 
+    bool streamOpen(uint baud) override;
+    void streamWrite(const QByteArray &data) override;
+    QByteArray streamRead(int waitMs) override;
+    void streamClose() override;
+
     PassThru *j2534;
 
     bool ISO9141();

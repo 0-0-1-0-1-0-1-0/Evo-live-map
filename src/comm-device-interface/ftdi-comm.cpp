@@ -283,3 +283,48 @@ void FTDI_comm::getDevList()
 
 
 }
+
+// ---------------------------------------------------------------- raw stream (the ECU's own logger)
+
+bool FTDI_comm::streamOpen(uint baud)
+{
+    setBaudRate(baud);
+    return open();                           // 8N1 at this speed, no wake-up
+}
+
+void FTDI_comm::streamWrite(const QByteArray &data)
+{
+    QByteArray d = data;
+    ulong written = 0;
+    _ftdi->FT_Write(_ftdi->ftHandle, d.data(), d.size(), &written);
+}
+
+QByteArray FTDI_comm::streamRead(int waitMs)
+{
+    QElapsedTimer t;
+    t.start();
+    do
+    {
+        DWORD queued = 0;
+        if (_ftdi->FT_GetQueueStatus(_ftdi->ftHandle, &queued) != FT_OK)
+            break;
+        if (queued > 0)
+        {
+            QByteArray a(int(queued), '\0');
+            DWORD n = 0;
+            if (_ftdi->FT_Read(_ftdi->ftHandle, a.data(), queued, &n) != FT_OK)
+                n = 0;
+            a.resize(int(n));
+            return a;
+        }
+        QThread::usleep(500);
+    }
+    while (t.elapsed() < waitMs);
+    return QByteArray();
+}
+
+void FTDI_comm::streamClose()
+{
+    low_baud_sender(5, 0x00);                // a wake-up takes the ECU's logger out of its streaming state
+    close();
+}

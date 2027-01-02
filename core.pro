@@ -16,4 +16,5 @@ HEADERS += core/coreserver.h \
     core/patchset.h \
     core/evoscanlog.h \
     core/wideband.h \
-    core/wbparsers.h
+    core/wbparsers.h \
+    core/fastlog.h

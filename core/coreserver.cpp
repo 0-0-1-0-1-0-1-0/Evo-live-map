@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 #include <QFileInfo>
 #include <QtEndian>
+#include <QElapsedTimer>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -177,6 +178,11 @@ void CoreServer::handleLine(const QString &line)
     }
     else if (cmd == "connect")
     {
+        if (fastOn)
+        {
+            qWarning().noquote() << "Stop fast logging before connecting.";
+            return;
+        }
         QMetaObject::invokeMethod(ECU, [this]() {
             // Evo 7/8/9 ROMs answer the MUT wake-up at their own K-line speed: the factory speed is 15625,
             // some Tephra / DMA ROMs are set to 62500. Auto tries 15625 first, then 62500.
@@ -317,6 +323,12 @@ void CoreServer::handleLine(const QString &line)
         evoMonitor = m.value("on").toBool();
         updateEvoLoop();
     }
+    else if (cmd == "fastStart")
+        startFast(m.value("rate").toInt(100), m.value("knock").toBool(), m.value("dir").toString());
+    else if (cmd == "fastStop")
+        stopFast();
+    else if (cmd == "fastGet")
+        sendFast();
     else if (cmd.startsWith("patcher"))
         handlePatcher(cmd, m);
 }
@@ -401,7 +413,7 @@ void CoreServer::startLogging(const QString &dirIn)
 {
     if (logging)
         return;
-    if (!connected)
+    if (!connected && !fastOn)
     {
         qWarning().noquote() << "Connect to the ECU before starting a log.";
         sendLogger();
@@ -423,13 +435,20 @@ void CoreServer::startLogging(const QString &dirIn)
     logColumns.clear();
     evoLogCols.clear();
     evoLogging = false;
+    if (fastOn)
+    {
+        logColumns = fastColumns;           // rows come from the fast logger (onFastFrames)
+        evoLogging = true;
+    }
+    else
     for (int i = 0; i < evo.channels.size(); i++)
             if (evoUsable(i) && evoSelected.contains(evo.channels[i].ref, Qt::CaseInsensitive))
             {
                 evoLogCols << i;
                 logColumns << evo.channels[i].ref;
             }
-    evoLogging = !evoLogCols.isEmpty();
+    if (!fastOn)
+        evoLogging = !evoLogCols.isEmpty();
     if (!evoLogging)
     {
         logColumns.clear();
@@ -443,7 +462,8 @@ void CoreServer::startLogging(const QString &dirIn)
     lastLoggerMsg = 0;
     logging = true;
     qInfo().noquote() << QString("Logging %1%2 to %3")
-                             .arg(evoLogging ? QString("%1 EvoScan channels").arg(evoLogCols.size()) : QString("the live RAM values"),
+                             .arg(fastOn ? QString("%1 channels with the fast logger").arg(fastColumns.size())
+                                  : evoLogging ? QString("%1 EvoScan channels").arg(evoLogCols.size()) : QString("the live RAM values"),
                                   logWb ? QString(" and the wideband") : QString(),
                                   QDir::toNativeSeparators(logFile.fileName()));
     updateEvoLoop();
@@ -451,9 +471,9 @@ void CoreServer::startLogging(const QString &dirIn)
 }
 
 // EvoScan's CSV layout, so EvoScan and log viewers that read EvoScan logs can open the file.
-void CoreServer::writeCsvRow(const QVector<double> &vals)
+void CoreServer::writeCsvRow(const QVector<double> &vals, double secs)
 {
-    const QDateTime now = QDateTime::currentDateTime();
+    const QDateTime now = secs >= 0 ? QDateTime::fromMSecsSinceEpoch(logStartMs + qint64(secs * 1000.0)) : QDateTime::currentDateTime();
     if (!logHeader)
     {
         QStringList h{ "LogID", "LogEntryDate", "LogEntryTime", "LogEntrySeconds" };
@@ -464,7 +484,7 @@ void CoreServer::writeCsvRow(const QVector<double> &vals)
         logFile.write(h.join(',').toUtf8() + '\n');
         logHeader = true;
     }
-    logSeconds = (now.toMSecsSinceEpoch() - logStartMs) / 1000.0;
+    logSeconds = secs >= 0 ? secs : (now.toMSecsSinceEpoch() - logStartMs) / 1000.0;
     QStringList row{ QString::number(logRows + 1), now.toString("yyyy-MM-dd"), now.toString("HH:mm:ss.zzz"),
                      QString::number(logSeconds, 'f', 3) };
     for (double d : vals)
@@ -519,7 +539,7 @@ void CoreServer::sendLogger()
                       { "rows", logRows }, { "seconds", logSeconds },
                       { "mode", evoLogging ? "evoscan" : "ram" }, { "columns", logColumns.size() + (logWb ? 2 : 0) },
                       { "wideband", logWb },
-                      { "hz", std::round(evoHz * 10) / 10 } });
+                      { "hz", std::round((fastOn ? fastHz : evoHz) * 10) / 10 } });
 }
 
 // ---------------------------------------------------------------- wideband
@@ -1129,4 +1149,266 @@ void CoreServer::onLive(QVector<float> v)
     for (float f : v)
         a.append(double(f));
     send(QJsonObject{ { "type", "live" }, { "v", a } });
+}
+
+// ---------------------------------------------------------------- fast logger (the ECU's own logger)
+
+void CoreServer::sendFast()
+{
+    send(QJsonObject{ { "type", "fast" }, { "on", fastOn }, { "mode", fastMode },
+                      { "hz", std::round(fastHz * 10) / 10 }, { "frames", double(fastFrames) }, { "bad", double(fastBad) },
+                      { "columns", QJsonArray::fromStringList(fastColumns) }, { "skipped", QJsonArray::fromStringList(fastSkipped) } });
+}
+
+void CoreServer::startFast(int rate, bool knock, const QString &dir)
+{
+    if (fastOn)
+        return;
+    if (connected)
+    {
+        qWarning().noquote() << "Disconnect from the ECU first: the fast logger uses the ECU's own logger, which can't run alongside the live-map connection.";
+        sendFast();
+        return;
+    }
+    if (currentModel == int(ecuModelType::EVO_X_ECU_Model))
+    {
+        qWarning().noquote() << "The fast logger is for Evo 7-9 ECUs on the K-line.";
+        sendFast();
+        return;
+    }
+    QPointer<comm_device_interface> dev = ecuDev;
+    if (!dev)
+    {
+        qWarning().noquote() << "Choose the OpenPort on Connect & Setup first.";
+        sendFast();
+        return;
+    }
+    const fastlog::Mode mode = fastlog::modeForRate(rate);
+    const fastlog::ModeInfo &mi = fastlog::info(mode);
+
+    // What to read: the knock counters first (when asked for), then every MUT ID the ticked EvoScan channels use.
+    std::vector<fastlog::Item> items;
+    QVector<int> ids;
+    QStringList names;
+    if (knock)
+        for (int k = 0; k < 4; k++)
+        {
+            items.push_back(fastlog::Item::ram(0xFFFFB810u + quint32(k)));
+            ids << -(k + 1);
+            names << QString("KnockCylIdx%1").arg(k);
+        }
+    for (int i : qAsConst(evoOrder))
+    {
+        const EvoScanChannel &c = evo.channels[i];
+        if (c.byAddr || c.mutId < 0 || ids.contains(c.mutId))
+            continue;
+        items.push_back(fastlog::Item::mut(c.mutId));
+        ids << c.mutId;
+        names << c.ref;
+    }
+    const fastlog::Plan plan = fastlog::plan(mode, items);
+    fastIds.clear();
+    fastPicks.clear();
+    fastSkipped.clear();
+    fastHave = QVector<bool>(0x200, false);
+    for (int k = 0; k < int(items.size()); k++)
+    {
+        if (plan.picks[size_t(k)].empty())
+        {
+            fastSkipped << QString("%1 (%2)").arg(names[k], QString::fromStdString(plan.why[size_t(k)]));
+            continue;
+        }
+        fastIds << ids[k];
+        fastPicks << plan.picks[size_t(k)];
+        if (ids[k] >= 0)
+            fastHave[ids[k]] = true;
+    }
+    if (fastIds.isEmpty())
+    {
+        qWarning().noquote() << "Nothing to log: tick EvoScan channels (or knock by cylinder) first.";
+        sendFast();
+        return;
+    }
+    // CSV columns: the ticked channels that can be computed, then the knock counters.
+    fastCols.clear();
+    fastColumns.clear();
+    for (int i : qAsConst(evoOrder))
+    {
+        const EvoScanChannel &c = evo.channels[i];
+        if (!evoSelected.contains(c.ref, Qt::CaseInsensitive))
+            continue;
+        if (c.byAddr || c.mutId < 0 || c.mutId >= fastHave.size() || !fastHave[c.mutId])
+            continue;
+        fastCols << i;
+        fastColumns << c.ref;
+    }
+    for (int k = 0; k < 4; k++)
+        if (fastIds.contains(-(k + 1)))
+        {
+            fastCols << -(k + 1);
+            fastColumns << QString("KnockCylIdx%1").arg(k);
+        }
+    fastKnockLast = QVector<int>(4, -1);
+    fastKnockTotal = QVector<double>(4, 0);
+    fastMode = int(mode);
+    fastFrames = fastBad = 0;
+    fastHz = 0;
+    fastStartMs = QDateTime::currentMSecsSinceEpoch();
+    lastFastMsg = 0;
+    if (logging)
+        stopLogging();
+    fastOn = true;
+    startLogging(dir);
+
+    if (!fastSkipped.isEmpty())
+        qWarning().noquote() << QString("Fast logger: not logged: %1.").arg(fastSkipped.join(", "));
+    qInfo().noquote() << QString("Fast logger: %1 (%2 of %3 slots).").arg(mi.name).arg(plan.slots.size()).arg(mi.slots);
+
+    const std::vector<uint8_t> req = fastlog::request(mode, plan.slots);
+    const int gen = ++fastGen;
+    QMetaObject::invokeMethod(ECU, [this, dev, req, gen, mode]() {
+        fastParser.reset(mode);
+        if (!dev || !dev->streamOpen(62500))
+        {
+            QMetaObject::invokeMethod(this, [this, gen]() {
+                if (gen != fastGen.load())
+                    return;
+                qWarning().noquote() << "Fast logger: could not open the adapter at 62500 baud (the OpenPort 2.0 and 1.3 are supported).";
+                stopFast();
+            }, Qt::QueuedConnection);
+            return;
+        }
+        QThread::msleep(50);
+        dev->streamWrite(QByteArray(reinterpret_cast<const char *>(req.data()), int(req.size())));
+        fastStep(gen, dev);
+    }, Qt::QueuedConnection);
+    // No frames after 3 seconds: say what to check (the loop keeps listening).
+    QTimer::singleShot(3000, this, [this, gen]() {
+        if (gen == fastGen.load() && fastOn && fastFrames == 0)
+            qWarning().noquote() << "Fast logger: no data from the ECU yet. Check the ignition is on, that the ROM has header byte 0xF30 set to 03 "
+                                    "(the dma_11 ROMs), and that nothing else (EvoScan, ECUFlash) is using the cable.";
+    });
+    sendFast();
+}
+
+// Runs on the ECU thread: read what has arrived, pass whole frames to the main thread, repeat.
+void CoreServer::fastStep(int gen, QPointer<comm_device_interface> dev)
+{
+    if (gen != fastGen.load() || !dev)
+        return;
+    const QByteArray a = dev->streamRead(20);
+    if (!a.isEmpty())
+    {
+        const std::vector<fastlog::Frame> f = fastParser.feed(reinterpret_cast<const uint8_t *>(a.constData()), size_t(a.size()));
+        if (!f.empty())
+        {
+            const QVector<fastlog::Frame> frames(f.begin(), f.end());
+            const long bad = fastParser.bad;
+            QMetaObject::invokeMethod(this, [this, frames, bad, gen]() {
+                if (gen == fastGen.load())
+                    onFastFrames(frames, bad);
+            }, Qt::QueuedConnection);
+        }
+    }
+    QTimer::singleShot(a.isEmpty() ? 5 : 0, ECU, [this, gen, dev]() { fastStep(gen, dev); });
+}
+
+void CoreServer::onFastFrames(const QVector<fastlog::Frame> &frames, long bad)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const double nominal = fastlog::info(fastlog::Mode(fastMode)).hz;
+    fastBad = bad;
+    QVector<double> vals(evo.channels.size(), std::numeric_limits<double>::quiet_NaN());
+    QByteArray raw(0x200, '\0');
+    for (const fastlog::Frame &f : frames)
+    {
+        fastFrames++;
+        for (int k = 0; k < fastIds.size(); k++)
+        {
+            const double x = fastlog::value(f, fastPicks[k]);
+            if (x < 0)
+                continue;
+            const int id = fastIds[k];
+            if (id >= 0)
+                raw[id] = char(quint8(x));
+            else
+            {
+                // Byte counters in the ROM that wrap at 256: add up the increases.
+                const int c = -id - 1, xi = int(x);
+                if (fastKnockLast[c] >= 0)
+                    fastKnockTotal[c] += (xi - fastKnockLast[c]) & 0xFF;
+                fastKnockLast[c] = xi;
+            }
+        }
+        QJSValue v = evo.js.newObject();
+        for (int i : qAsConst(evoOrder))
+        {
+            const EvoScanChannel &c = evo.channels[i];
+            double x = qQNaN();
+            if (!c.byAddr && c.mutId >= 0 && c.mutId < fastHave.size() && fastHave[c.mutId])
+                x = double(quint8(raw.at(c.mutId)));
+            const double d = std::isfinite(x) ? evo.value(i, x, v) : qQNaN();
+            vals[i] = d;
+            v.setProperty(c.ref, d);
+        }
+        if (logging)
+        {
+            // The ECU sends frames at a steady rate; time them by count (the adapter delivers them in bursts).
+            const double hz = fastHz > 0 ? fastHz : nominal;
+            QVector<double> row;
+            row.reserve(fastCols.size());
+            for (int col : qAsConst(fastCols))
+                row << (col >= 0 ? vals[col] : fastKnockTotal[-col - 1]);
+            writeCsvRow(row, logRows == 0 ? 0.0 : logSeconds + 1.0 / hz);
+        }
+    }
+    const double secs = (now - fastStartMs) / 1000.0;
+    if (secs >= 2.0)
+        fastHz = fastFrames / secs;
+    if (logging)
+        logProgress(now);
+    if (now - lastValuesMsg >= 100)          // 10 updates a second to the UI
+    {
+        lastValuesMsg = now;
+        QJsonObject o;
+        for (int i : qAsConst(evoOrder))
+            o[evo.channels[i].ref] = std::isfinite(vals[i]) ? QJsonValue(vals[i]) : QJsonValue();
+        for (int k = 0; k < 4; k++)
+            if (fastIds.contains(-(k + 1)))
+                o[QString("KnockCylIdx%1").arg(k)] = fastKnockTotal[k];
+        send(QJsonObject{ { "type", "logValues" }, { "v", o }, { "hz", std::round(fastHz * 10) / 10 } });
+    }
+    if (now - lastFastMsg >= 1000)
+    {
+        lastFastMsg = now;
+        sendFast();
+    }
+}
+
+void CoreServer::stopFast()
+{
+    if (!fastOn)
+        return;
+    fastOn = false;
+    ++fastGen;                               // the read loop stops at its next step
+    if (logging)
+        stopLogging();
+    QPointer<comm_device_interface> dev = ecuDev;
+    QMetaObject::invokeMethod(ECU, [dev]() {
+        if (!dev)
+            return;
+        const std::vector<uint8_t> z = fastlog::stopRequest();
+        for (int i = 0; i < 5; i++)
+        {
+            dev->streamWrite(QByteArray(reinterpret_cast<const char *>(z.data()), int(z.size())));
+            QThread::msleep(20);
+        }
+        QElapsedTimer t;
+        t.start();
+        while (t.elapsed() < 1500)
+            dev->streamRead(50);             // drain what the ECU already sent
+        dev->streamClose();
+        qInfo().noquote() << "Fast logger stopped. If the OpenPort's light stays red (the ECU is still sending), switch the ignition off for 10 seconds.";
+    }, Qt::QueuedConnection);
+    sendFast();
 }

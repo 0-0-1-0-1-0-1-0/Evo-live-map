@@ -20,6 +20,7 @@
 #include "patchset.h"
 #include "evoscanlog.h"
 #include "wideband.h"
+#include "fastlog.h"
 
 #include <QPointer>
 #include <QtNumeric>
@@ -91,7 +92,7 @@ private:
     void startLogging(const QString &dir);
     void stopLogging();
     void writeLogRow(const QVector<float> &v);
-    void writeCsvRow(const QVector<double> &vals);
+    void writeCsvRow(const QVector<double> &vals, double secs = -1);   // secs: row time (default: now)
     void logProgress(qint64 now);
     void sendLogger();
     QStringList logColumns;
@@ -141,6 +142,28 @@ private:
     void startWideband();
     void sendWideband(bool force);
     void sendWbPorts();
+
+    // Fast logger: the ECU's own logger (core/fastlog.h), up to about 400 samples a second, without the
+    // live-map connection. Rows go to the same CSV as the normal logger.
+    bool fastOn = false;
+    std::atomic<int> fastGen{ 0 };
+    int fastMode = 0x81;
+    fastlog::Parser fastParser;             // ECU thread only
+    QVector<int> fastIds;                   // per plan item: MUT ID, or -(k + 1) for knock counter k
+    QVector<std::vector<fastlog::Pick>> fastPicks;
+    QVector<int> fastCols;                  // CSV columns: EvoScan channel index, or -(k + 1) for knock counter k
+    QStringList fastColumns, fastSkipped;
+    QVector<bool> fastHave;                 // MUT IDs that have a slot
+    QVector<int> fastKnockLast;
+    QVector<double> fastKnockTotal;
+    long fastFrames = 0, fastBad = 0;
+    qint64 fastStartMs = 0, lastFastMsg = 0;
+    double fastHz = 0;
+    void startFast(int rate, bool knock, const QString &dir);
+    void stopFast();
+    void fastStep(int gen, QPointer<comm_device_interface> dev);   // ECU thread
+    void onFastFrames(const QVector<fastlog::Frame> &frames, long bad);
+    void sendFast();
 
     // Patcher: bloblist patches applied to a ROM file
     PatchSet patcher;

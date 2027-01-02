@@ -319,3 +319,52 @@ bool j2534_comm::get_serial_num(unsigned long devID, char *serial)
     serial[ outbuf.length] = 0;
     return true;
 }
+
+// ---------------------------------------------------------------- raw stream (the ECU's own logger)
+
+bool j2534_comm::streamOpen(uint baud)
+{
+    setBaudRate(baud);
+    if (!ISO9141())                          // ISO 9141 channel at this speed, no checksum, pass-all filter, no wake-up
+        return false;
+    // P3_MIN 2 ms (0.5 ms units) leaves room for the stop request between the ECU's frames.
+    Config scp[2] = { Config{ Config::Parameter::P3Min, 4 }, Config{ Config::Parameter::Loopback, 0 } };
+    const SArray<const Config> configList{ 2, scp };
+    j2534->PassThruIoctl(chanID, PassThru::SET_CONFIG, &configList, nullptr);
+    return true;
+}
+
+void j2534_comm::streamWrite(const QByteArray &data)
+{
+    Message m = tx_msg;
+    m.m_dataSize = ulong(qMin(data.size(), int(sizeof(m.m_data))));
+    memcpy(m.m_data, data.constData(), size_t(m.m_dataSize));
+    m.m_txFlags = Message::OutWaitP3MinOnly;
+    unsigned long n = 1;
+    // Timeout 0: queue it and return. With a timeout the write can hang while the ECU is streaming.
+    j2534->PassThruWriteMsgs(chanID, &m, &n, 0);
+}
+
+QByteArray j2534_comm::streamRead(int waitMs)
+{
+    QByteArray a;
+    static thread_local Message rx;
+    for (int k = 0; k < 64; k++)
+    {
+        unsigned long n = 1;
+        const PassThru::Status s = j2534->PassThruReadMsgs(chanID, &rx, &n, k == 0 ? uint(waitMs) : 0u);
+        if (s != PassThru::NoError || n == 0)
+            break;
+        if (rx.m_rxStatus & (Message::InTxMsgType | Message::InTxIndication))
+            continue;                        // our own request
+        a.append(reinterpret_cast<const char *>(rx.m_data), int(rx.m_dataSize));
+    }
+    return a;
+}
+
+void j2534_comm::streamClose()
+{
+    // A wake-up attempt takes the ECU's logger out of its streaming state. It fails; that is expected.
+    five_baud_init();
+    close();
+}

@@ -51,6 +51,13 @@ public:
     virtual bool ISO15765() = 0;
     virtual bool ISO14230() = 0;
 
+    // Raw byte stream at a fixed speed with no wake-up: the ECU's own logger (core/fastlog.h).
+    // Adapters that can't do it keep these defaults.
+    virtual bool streamOpen(uint baud) { Q_UNUSED(baud); return false; }
+    virtual void streamWrite(const QByteArray &data) { Q_UNUSED(data); }
+    virtual QByteArray streamRead(int waitMs) { Q_UNUSED(waitMs); return QByteArray(); }
+    virtual void streamClose() { close(); }
+
 //private slots:
 
 private:
