@@ -216,8 +216,9 @@ Evo 7-9 ROMs carry a logger from the factory that streams values over the K-line
 
 - It logs the ticked EvoScan channels to the same EvoScan-format CSV, timed by the ECU's frame rate.
 - It replaces the live-map connection while it runs: disconnect first, and live map editing is not available until you stop it.
-- The ROM needs header byte **0xF30 set to 03** (most ROMs have 02). The `dma_11` test ROMs for 8859F715 have it.
-- **Knock by cylinder** reads four byte counters at FFFFB810-B813 that the `cylknock` ROM adds to the knock routine (jcsbanks' 2009 idea, ported to 8859x715): each knock-sum increase is added to the counter of the cylinder index it happened on. Logging only; timing is not changed. Which physical cylinder each index is has not been confirmed.
+- The ROM needs header byte **0xF30 set to 03** (most ROMs have 02).
+- **Never set 0xF30 = 03 on a ROM with the jcsbanks live-map DMA patch.** That patch removes the ECU's check that keeps its serial code away from the factory logger's DMA transfer (DMA channel 0), so the two fight over the serial port. Fast logging and live map editing need separate ROMs (for 8859F715: `dma_13_fastlog` for fast logging, `dma_12` for live maps).
+- **Knock by cylinder** reads four byte counters at FFFFB810-B813 that the `dma_13_fastlog` ROM adds to the knock routine (jcsbanks' 2009 idea, ported to 8859x715; cylinder counter FFFF710E): each knock-sum increase is added to the counter of the cylinder index it happened on. Logging only; timing is not changed. Which physical cylinder each index is has not been confirmed.
 - Works with the OpenPort 2.0 and 1.3. The 2.0 hands data over in blocks, so the live values on screen lag by up to a second; the CSV timing is not affected.
 - Stopping sends the stop request and a wake-up. If the cable's light stays red, switch the ignition off for 10 seconds.
 

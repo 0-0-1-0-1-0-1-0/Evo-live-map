@@ -895,14 +895,14 @@ function fastCardHtml() {
   const hint = S.modelId === 1 ? 'Evo 7-9 only (K-line).'
     : S.connected ? 'Disconnect the ECU first: the fast logger uses the ECU\'s own logger instead of the live-map connection.'
     : S.deviceIndex < 0 ? 'Choose the OpenPort on Connect & Setup first.'
-    : 'Uses the logger built into the ECU at up to 400 samples a second, no live-map connection needed. Logs the ticked EvoScan channels to the same CSV. The ROM needs header byte 0xF30 set to 03 (the dma_11 ROMs).';
+    : 'Uses the logger built into the ECU at up to 400 samples a second, no live-map connection needed. Logs the ticked EvoScan channels to the same CSV. The ROM needs header byte 0xF30 set to 03 and must NOT have the jcsbanks live-map DMA patch (use the dma_13_fastlog ROM).';
   const knock = [0, 1, 2, 3].map(k => '<div class="kv"><span>Cylinder index ' + k + '</span><b id="fsK' + k + '">' + fmtVal(S.lv['KnockCylIdx' + k]) + '</b></div>').join('');
   return '<div class="card"><div class="card-h">Fast logging' + (F.on ? '<span class="rec">● FAST</span>' : '') + '</div>' +
     '<label class="f">Speed<select id="selFast"' + lock + '>' +
       opt(100, '100 a second · up to 24 channels', S.fastRate === 100) +
       opt(200, '200 a second · up to 24 one-byte channels', S.fastRate === 200) +
       opt(400, '400 a second · up to 5 channels', S.fastRate === 400) + '</select></label>' +
-    '<label class="chk"><input type="checkbox" id="ckFastKnock"' + (S.fastKnock ? ' checked' : '') + lock + '> Knock by cylinder (needs the cylknock ROM)</label>' +
+    '<label class="chk"><input type="checkbox" id="ckFastKnock"' + (S.fastKnock ? ' checked' : '') + lock + '> Knock by cylinder (needs the dma_13_fastlog ROM)</label>' +
     '<button class="btn ' + (F.on ? 'stop' : 'go') + ' wide" id="bFast"' + (fastReady() ? '' : ' disabled') + '>' + (F.on ? 'Stop fast logging' : 'Start fast logging') + '</button>' +
     '<div class="hint">' + esc(hint) + '</div>' +
     (F.on || F.frames ? '<div class="kv"><span>Rate</span><b id="fsHz">' + (F.hz ? F.hz.toFixed(0) + ' samples/s' : '--') + '</b></div>' +

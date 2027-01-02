@@ -194,11 +194,10 @@ class Parser
 {
 public:
     explicit Parser(Mode m = M24x2) { reset(m); }
-    void reset(Mode m) { mode = m; buf.clear(); good = bad = skipped = 0; noChecksum = false; }
+    void reset(Mode m) { mode = m; buf.clear(); good = bad = skipped = 0; }
     Mode mode;
     std::vector<uint8_t> buf;
     long good = 0, bad = 0, skipped = 0;
-    bool noChecksum = false;      // set if the ECU's checksums never match (then header + trailer are trusted)
 
     std::vector<Frame> feed(const uint8_t *p, size_t n)
     {
@@ -213,7 +212,7 @@ public:
             if (f[0] == mi.response && f[fl - 1] == TRAILER)
             {
                 const bool sumOk = checksum(f, fl - 2) == f[fl - 2];
-                if (sumOk || noChecksum)
+                if (sumOk)                // a frame is only used when its checksum matches: never trusted without it
                 {
                     Frame fr;
                     fr.lo.resize(size_t(mi.count));
@@ -229,7 +228,6 @@ public:
                     continue;
                 }
                 bad++;
-                if (good == 0 && bad >= 20) noChecksum = true;
             }
             i++;
             skipped++;

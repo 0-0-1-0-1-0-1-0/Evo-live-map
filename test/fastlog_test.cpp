@@ -66,11 +66,11 @@ int main()
     auto out = p2.feed(bf.data(), bf.size());
     assert(out.size() == 1 && out[0].lo[0] == 9 && p2.bad == 1);
 
-    // if the ECU's checksum never matches, header + trailer are trusted after 20 tries
+    // frames whose checksum never matches are never used, however many arrive
     Parser p3(M5x2);
     int n = 0;
     for (int k = 0; k < 30; k++) { auto x = frame(M5x2, { uint16_t(k) }); x[x.size() - 2] ^= 0x5A; n += int(p3.feed(x.data(), x.size()).size()); }
-    assert(p3.noChecksum && n > 0);
+    assert(n == 0 && p3.good == 0 && p3.bad == 30);
 
     assert(modeForRate(100) == M24x2 && modeForRate(200) == M24x1 && modeForRate(400) == M5x2);
     std::puts("fastlog: all tests passed");

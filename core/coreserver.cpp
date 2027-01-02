@@ -1286,7 +1286,7 @@ void CoreServer::startFast(int rate, bool knock, const QString &dir)
     QTimer::singleShot(3000, this, [this, gen]() {
         if (gen == fastGen.load() && fastOn && fastFrames == 0)
             qWarning().noquote() << "Fast logger: no data from the ECU yet. Check the ignition is on, that the ROM has header byte 0xF30 set to 03 "
-                                    "(the dma_11 ROMs), and that nothing else (EvoScan, ECUFlash) is using the cable.";
+                                    "(the dma_13_fastlog ROM, which has no live-map DMA patch), and that nothing else (EvoScan, ECUFlash) is using the cable.";
     });
     sendFast();
 }
