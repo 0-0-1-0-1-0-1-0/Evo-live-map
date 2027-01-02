@@ -78,6 +78,7 @@ private:
     QTimer scanTimer;
     qint64 lastLiveMs = 0;
     bool connected = false;
+    bool resetBusy = false;                 // a RAM reset is running: live-map writes are refused
 
     // Logger: every live sample to a CSV file
     QFile logFile;
